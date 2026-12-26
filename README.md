@@ -102,9 +102,9 @@ npm run dev
 | 实例类型 | 当前公网地址类型 | 更换方式 |
 | --- | --- | --- |
 | 标准 EC2 | 弹性 IP（EIP） | 同区域申请新 EIP → 改绑至实例 → 释放旧 EIP |
-| 标准 EC2 | 动态公网 IP | 执行关机再开机，旧地址自动回收至公共池 |
+| 标准 EC2 | 动态公网 IP | 运行中免关机：临时申请 EIP 绑定再解绑释放，触发 AWS 分配新动态 IP（已关机则重启刷新） |
 | Lightsail | 静态 IP | 申请新静态 IP → 绑定至实例 → 释放旧静态 IP |
-| Lightsail | 动态公网 IP | 执行关机再开机 |
+| Lightsail | 动态公网 IP | 免关机重启：临时申请静态 IP 挂载后立即解绑并释放，自动获得新动态 IP |
 | Wavelength EC2 | Carrier IP | 在对应 `networkBorderGroup` 分配新 Carrier IP → 绑定主网卡 → 释放旧地址 |
 
 ---

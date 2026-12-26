@@ -417,6 +417,41 @@ async function rotateAllocatedAddress(credentials, instance, borderGroup) {
   };
 }
 
+async function recyclePublicIpByEphemeralEip(credentials, instance) {
+  const oldIp = instance.publicIp;
+  if (instance.state !== "running") {
+    return recyclePublicIpByRestart(credentials, instance);
+  }
+  const allocated = await ec2(credentials, instance.region, "AllocateAddress", { Domain: "vpc" });
+  const allocationId = text(allocated, "allocationId");
+  if (!allocationId) throw new Error("申请临时弹性 IP 失败");
+  let associationId = "";
+  try {
+    const associated = await ec2(credentials, instance.region, "AssociateAddress", {
+      AllocationId: allocationId,
+      InstanceId: instance.id,
+      AllowReassociation: "true",
+    });
+    associationId = text(associated, "associationId");
+  } finally {
+    if (associationId) {
+      await ec2(credentials, instance.region, "DisassociateAddress", { AssociationId: associationId }).catch(() => {});
+    }
+    await ec2(credentials, instance.region, "ReleaseAddress", { AllocationId: allocationId }).catch(() => {});
+  }
+  const refreshed = (await listEc2Instances(credentials, instance.region)).find((item) => item.id === instance.id);
+  const newIp = refreshed?.publicIp || "";
+  return {
+    oldIp,
+    newIp,
+    method: "ec2-ephemeral-eip",
+    pending: !newIp,
+    message: newIp
+      ? `已免关机更换 EC2 动态公网 IP：${oldIp || "无"} → ${newIp}`
+      : "已通过临时 EIP 轮换释放旧地址，新动态 IP 若尚未显示请稍后刷新。",
+  };
+}
+
 async function recyclePublicIpByRestart(credentials, instance) {
   const oldIp = instance.publicIp;
   if (instance.state === "running") {
@@ -477,20 +512,31 @@ async function rotateLightsailStaticIp(credentials, instance) {
 }
 
 async function recycleLightsailPublicIp(credentials, instance) {
-  if (instance.state === "running") {
-    const stopped = await lightsail(credentials, instance.region, "StopInstance", { instanceName: instance.id });
-    await waitForLightsailOperation(credentials, instance.region, stopped.operations);
-  } else if (instance.state !== "stopped") {
-    throw new Error(`当前状态是 ${instance.state}，不能通过开关机更换公网 IP`);
+  const oldIp = instance.publicIp;
+  const tmpName = `panel-tmp-${Date.now()}`;
+  const allocated = await lightsail(credentials, instance.region, "AllocateStaticIp", { staticIpName: tmpName });
+  await waitForLightsailOperation(credentials, instance.region, allocated.operations);
+  try {
+    const attached = await lightsail(credentials, instance.region, "AttachStaticIp", {
+      staticIpName: tmpName,
+      instanceName: instance.id,
+    });
+    await waitForLightsailOperation(credentials, instance.region, attached.operations);
+    const detached = await lightsail(credentials, instance.region, "DetachStaticIp", { staticIpName: tmpName });
+    await waitForLightsailOperation(credentials, instance.region, detached.operations);
+  } finally {
+    const released = await lightsail(credentials, instance.region, "ReleaseStaticIp", { staticIpName: tmpName }).catch(() => null);
+    if (released?.operations) {
+      await waitForLightsailOperation(credentials, instance.region, released.operations).catch(() => {});
+    }
   }
-  const started = await lightsail(credentials, instance.region, "StartInstance", { instanceName: instance.id });
-  await waitForLightsailOperation(credentials, instance.region, started.operations);
   const refreshed = await lightsail(credentials, instance.region, "GetInstance", { instanceName: instance.id });
+  const newIp = refreshed.instance?.publicIpAddress || "";
   return {
-    oldIp: instance.publicIp,
-    newIp: refreshed.instance?.publicIpAddress || "",
-    method: "lightsail-restart",
-    message: `已通过关机再开机更换 Lightsail 公网 IP：${instance.publicIp || "无"} → ${refreshed.instance?.publicIpAddress || "待刷新"}`,
+    oldIp,
+    newIp,
+    method: "lightsail-ephemeral-static",
+    message: `已免关机更换 Lightsail 动态公网 IP：${oldIp || "无"} → ${newIp || "待刷新"}`,
   };
 }
 
@@ -535,7 +581,7 @@ export async function changeInstanceIp(credentials, instance) {
   if (instance.ipType === "elastic" || instance.allocationId) {
     return rotateAllocatedAddress(credentials, instance, instance.region);
   }
-  return recyclePublicIpByRestart(credentials, instance);
+  return recyclePublicIpByEphemeralEip(credentials, instance);
 }
 
 export function changeIpHint(instance) {
@@ -546,12 +592,12 @@ export function changeIpHint(instance) {
     return "这台 Lightsail 绑定了静态 IP。更换时会申请新的静态 IP、挂到实例上，再释放旧地址。";
   }
   if (instance.kind === "lightsail") {
-    return "这台 Lightsail 使用的是动态公网 IP。更换方式是关机再开机，旧地址会被释放。";
+    return "这台 Lightsail 使用动态公网 IP。面板会临时绑定并立即解绑一个静态 IP，无需关机重启即可刷新为全新动态 IP。";
   }
   if (instance.ipType === "elastic") {
     return "这台 EC2 绑定了弹性 IP。更换时会申请新的弹性 IP、改绑到实例，再释放旧地址。";
   }
-  return "这台 EC2 使用的是自动分配的公网 IP。更换方式是关机再开机，旧地址会回到公共地址池。";
+  return "这台 EC2 使用动态公网 IP。运行中会通过「临时 EIP 绑定再解绑释放」免关机换 IP（已关机实例则通过开机刷新）。";
 }
 
 const EC2_OS_PRESETS = [
