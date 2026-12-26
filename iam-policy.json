@@ -1,0 +1,60 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PanelIdentity",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "ec2:DescribeRegions",
+        "ec2:DescribeAvailabilityZones",
+        "ec2:DescribeInstances",
+        "ec2:DescribeAddresses",
+        "ec2:DescribeImages",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSecurityGroups",
+        "lightsail:GetRegions",
+        "lightsail:GetInstances",
+        "lightsail:GetInstance",
+        "lightsail:GetStaticIps",
+        "lightsail:GetOperation",
+        "lightsail:GetBundles",
+        "lightsail:GetBlueprints"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PanelPowerCreateAndDelete",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:StartInstances",
+        "ec2:StopInstances",
+        "ec2:TerminateInstances",
+        "ec2:RunInstances",
+        "ec2:CreateTags",
+        "ec2:CreateSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "lightsail:StartInstance",
+        "lightsail:StopInstance",
+        "lightsail:DeleteInstance",
+        "lightsail:CreateInstances"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PanelAddressRotation",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AllocateAddress",
+        "ec2:AssociateAddress",
+        "ec2:DisassociateAddress",
+        "ec2:ReleaseAddress",
+        "lightsail:AllocateStaticIp",
+        "lightsail:AttachStaticIp",
+        "lightsail:DetachStaticIp",
+        "lightsail:ReleaseStaticIp"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

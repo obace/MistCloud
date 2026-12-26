@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MistCloud</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="bg-canvas" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+      <div class="bg-grid"></div>
+    </div>
+
+    <!-- Login View -->
+    <div id="loginView" class="login-shell hidden">
+      <div class="login-frame">
+        <div class="login-showcase">
+          <div class="showcase-top">
+            <img src="/logo.png" alt="MistCloud" class="showcase-logo" />
+            <span class="showcase-badge">AWS Multi-Account</span>
+          </div>
+          <div class="showcase-body">
+            <h1>MistCloud</h1>
+            <p class="showcase-sub">极简雾霾蓝多账号云调度中心</p>
+            <ul class="showcase-list">
+              <li>
+                <span class="s-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                </span>
+                <span>统一调度 EC2、Wavelength 与 Lightsail</span>
+              </li>
+              <li>
+                <span class="s-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                </span>
+                <span>支持自定义 root 密码一键开机与换 IP</span>
+              </li>
+              <li>
+                <span class="s-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                </span>
+                <span>D1 持久化缓存，零消耗秒级加载</span>
+              </li>
+            </ul>
+          </div>
+          <div class="showcase-foot">Powered by Cloudflare Workers &amp; D1</div>
+        </div>
+
+        <form id="loginForm" class="login-card">
+          <div class="login-mobile-brand">
+            <img src="/logo.png" alt="MistCloud" />
+            <div>
+              <strong>MistCloud</strong>
+              <span>AWS Console</span>
+            </div>
+          </div>
+          <div class="login-title">
+            <h2>欢迎回来</h2>
+            <p>请输入控制台访问密码以继续</p>
+          </div>
+          <label class="field">
+            <span class="field-label">访问密码</span>
+            <div class="input-wrap">
+              <input id="passwordInput" type="password" placeholder="输入面板密码" autocomplete="current-password" required />
+              <button type="button" id="togglePasswordBtn" class="input-action" title="显示/隐藏密码" aria-label="显示/隐藏密码">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </label>
+          <p id="loginError" class="error"></p>
+          <button type="submit" class="btn btn-primary btn-block">
+            <span>进入控制台</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- App View -->
+    <div id="appView" class="app-shell hidden">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="topbar-left">
+            <button id="homeBtn" class="brand" type="button">
+              <img src="/logo.png" alt="MistCloud" />
+              <div class="brand-text">
+                <strong>MistCloud</strong>
+              </div>
+            </button>
+            <nav class="nav-tabs" aria-label="主导航">
+              <button class="nav-tab active" data-nav="accounts" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>账号</span>
+              </button>
+              <button class="nav-tab" data-nav="ec2" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+                <span>EC2</span>
+              </button>
+              <button class="nav-tab" data-nav="lightsail" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                <span>Lightsail</span>
+              </button>
+              <button class="nav-tab" data-nav="logs" id="openLogsBtn" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
+                <span>日志</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="topbar-right">
+            <div id="activeAccountPill" class="account-pill hidden" title="快速切换当前账号">
+              <span class="dot"></span>
+              <select id="activeAccountSelect" aria-label="切换当前账号"></select>
+            </div>
+            <button id="themeToggleBtn" class="icon-tool" type="button" title="切换深浅主题" aria-label="切换深浅主题">
+              <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+              <svg id="themeIconMoon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </button>
+            <button id="logoutBtn" class="icon-tool" type="button" title="退出登录" aria-label="退出登录">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="page">
+        <!-- Accounts View -->
+        <section id="accountsView" class="view">
+          <div class="view-header">
+            <div>
+              <h1>AWS 账号</h1>
+              <p class="subtitle">管理 IAM 密钥，点击卡片即可进入对应实例列表</p>
+            </div>
+            <div class="view-actions">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="accountSearch" class="search" placeholder="搜索账号" />
+              </div>
+              <button id="reloadAccountsBtn" class="icon-tool" type="button" title="刷新账号列表" aria-label="刷新账号列表">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+              </button>
+              <button id="toggleAccountForm" class="btn btn-primary" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span>添加账号</span>
+              </button>
+            </div>
+          </div>
+
+          <form id="accountForm" class="account-form hidden">
+            <div class="form-head">
+              <strong>添加 AWS 账号</strong>
+              <span class="muted">密钥经 AES-GCM 加密后写入 D1 数据库</span>
+            </div>
+            <div class="form-grid">
+              <label class="field">
+                <span class="field-label">显示名称（最多 16 字）</span>
+                <input id="accountName" maxlength="16" placeholder="例如：日本主力号" required />
+              </label>
+              <label class="field">
+                <span class="field-label">Access Key ID</span>
+                <input id="accessKeyId" class="mono" placeholder="AKIA..." required />
+              </label>
+              <label class="field">
+                <span class="field-label">Secret Access Key</span>
+                <input id="secretAccessKey" class="mono" type="password" placeholder="输入 Secret Key" required />
+              </label>
+              <div class="form-submit">
+                <button type="submit" class="btn btn-primary">保存并校验</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="accountNotice" class="notice hidden"></div>
+          <div id="accountList" class="account-grid"></div>
+        </section>
+
+        <!-- EC2 View -->
+        <section id="ec2View" class="view hidden">
+          <div class="view-header">
+            <div>
+              <div class="title-row">
+                <h1>EC2 实例</h1>
+                <span id="ec2Stats" class="stats-pills"></span>
+              </div>
+              <p class="subtitle">默认读取数据库缓存，点击「同步」向 AWS 拉取最新状态</p>
+            </div>
+            <div class="view-actions">
+              <button id="createEc2Btn" class="btn btn-ghost" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span>新建</span>
+              </button>
+              <button id="loadEc2Btn" class="btn btn-primary" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>同步实例</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <label class="select-all-chip">
+                <input type="checkbox" id="ec2SelectAll" />
+                <span>全选</span>
+              </label>
+              <div class="filter-pills" data-filter-group="ec2">
+                <button class="filter-pill active" data-state-filter="all" type="button">全部</button>
+                <button class="filter-pill" data-state-filter="running" type="button">运行中</button>
+                <button class="filter-pill" data-state-filter="stopped" type="button">已停止</button>
+              </div>
+              <div id="ec2BulkBar" class="bulk-group hidden">
+                <span class="bulk-divider"></span>
+                <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
+                <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
+                <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
+                <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="ec2Search" class="search" placeholder="搜索名称、ID、IP 或区域" />
+              </div>
+            </div>
+          </div>
+
+          <div id="ec2Notice" class="notice hidden"></div>
+          <div id="ec2Grid" class="instance-grid"></div>
+        </section>
+
+        <!-- Lightsail View -->
+        <section id="lightsailView" class="view hidden">
+          <div class="view-header">
+            <div>
+              <div class="title-row">
+                <h1>Lightsail 实例</h1>
+                <span id="lightsailStats" class="stats-pills"></span>
+              </div>
+              <p class="subtitle">默认读取数据库缓存，点击「同步」向 AWS 拉取最新状态</p>
+            </div>
+            <div class="view-actions">
+              <button id="createLightsailBtn" class="btn btn-ghost" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span>新建</span>
+              </button>
+              <button id="loadLightsailBtn" class="btn btn-primary" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>同步实例</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <label class="select-all-chip">
+                <input type="checkbox" id="lightsailSelectAll" />
+                <span>全选</span>
+              </label>
+              <div class="filter-pills" data-filter-group="lightsail">
+                <button class="filter-pill active" data-state-filter="all" type="button">全部</button>
+                <button class="filter-pill" data-state-filter="running" type="button">运行中</button>
+                <button class="filter-pill" data-state-filter="stopped" type="button">已停止</button>
+              </div>
+              <div id="lightsailBulkBar" class="bulk-group hidden">
+                <span class="bulk-divider"></span>
+                <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
+                <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
+                <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
+                <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="lightsailSearch" class="search" placeholder="搜索名称、ID、IP 或区域" />
+              </div>
+            </div>
+          </div>
+
+          <div id="lightsailNotice" class="notice hidden"></div>
+          <div id="lightsailGrid" class="instance-grid"></div>
+        </section>
+
+        <!-- Audit Logs View -->
+        <section id="logsView" class="view hidden">
+          <div class="view-header">
+            <div>
+              <h1>操作日志</h1>
+              <p class="subtitle">最近 100 条账号校验、实例创建与操作记录</p>
+            </div>
+            <div class="view-actions">
+              <button id="clearLogsBtn" class="btn btn-danger-ghost" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                <span>清空</span>
+              </button>
+              <button id="reloadLogsBtn" class="btn btn-ghost" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>刷新</span>
+              </button>
+            </div>
+          </div>
+          <div id="auditList" class="audit-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Load Regions Dialog -->
+    <dialog id="loadDialog">
+      <form method="dialog" id="loadForm">
+        <div class="dialog-head">
+          <div>
+            <h3 id="loadDialogTitle">同步实例</h3>
+            <p class="dialog-sub">选择账号并勾选要向 AWS 同步的区域</p>
+          </div>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+
+        <label class="field">
+          <span class="field-label">AWS 账号</span>
+          <select id="loadAccountSelect"></select>
+        </label>
+
+        <div class="region-toolbar">
+          <div class="region-toolbar-left">
+            <span class="field-label">目标区域</span>
+            <button id="loadRegionsBtn" class="btn btn-ghost btn-xs" type="button">读取可用区</button>
+          </div>
+          <div class="region-quick-actions">
+            <button id="regionSelectCommonBtn" class="link-btn" type="button">常用</button>
+            <button id="regionSelectAllBtn" class="link-btn" type="button">全选</button>
+            <button id="regionClearBtn" class="link-btn" type="button">清空</button>
+          </div>
+        </div>
+
+        <div class="region-search-row">
+          <input id="regionSearchInput" placeholder="过滤区域名称或代码，如 ap-northeast-1" />
+          <span id="regionStatus" class="region-status">还没有读取区域。</span>
+        </div>
+
+        <div id="regionList" class="region-list"></div>
+
+        <div class="dialog-actions">
+          <button value="cancel" class="btn btn-ghost">取消</button>
+          <button id="loadConfirmBtn" value="ok" class="btn btn-primary">开始同步</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Create Instance Dialog -->
+    <dialog id="createDialog">
+      <form method="dialog" id="createForm">
+        <div class="dialog-head">
+          <div>
+            <h3 id="createDialogTitle">创建实例</h3>
+            <p class="dialog-sub">自动配置 UserData，开机后可直接使用 root + 密码 SSH 登录</p>
+          </div>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+
+        <div class="create-grid">
+          <label class="field">
+            <span class="field-label">AWS 账号</span>
+            <select id="createAccountSelect"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">实例名称</span>
+            <input id="createNameInput" placeholder="例如：tokyo-dd-01" />
+          </label>
+          <label class="field">
+            <span class="field-label">区域</span>
+            <select id="createRegionSelect"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">可用区</span>
+            <select id="createZoneSelect"></select>
+          </label>
+        </div>
+
+        <div id="createEc2Fields" class="create-grid hidden">
+          <label class="field">
+            <span class="field-label">系统镜像（自动匹配最新官方 AMI）</span>
+            <select id="createEc2OsSelect"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">实例规格</span>
+            <select id="createEc2TypeSelect" class="mono"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">系统盘大小 (GB)</span>
+            <input id="createEc2DiskInput" type="number" min="8" max="2000" value="10" />
+          </label>
+          <div class="field">
+            <span class="field-label">网络与安全组</span>
+            <div class="helper-box">自动创建/复用全放行安全组 <span class="mono">aws-panel-open</span></div>
+          </div>
+        </div>
+
+        <div id="createLightsailFields" class="create-grid hidden">
+          <label class="field">
+            <span class="field-label">系统镜像</span>
+            <select id="createLsBlueprintSelect"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">套餐规格</span>
+            <select id="createLsBundleSelect"></select>
+          </label>
+        </div>
+
+        <label class="field" style="margin-top: 12px;">
+          <div class="field-row">
+            <span class="field-label">自定义 root 密码</span>
+            <button id="genRootPwdBtn" class="link-btn" type="button">随机生成强密码</button>
+          </div>
+          <div class="input-wrap">
+            <input id="createRootPwdInput" type="text" class="mono" placeholder="至少 6 位，开机后直接用于 root SSH 登录" required />
+          </div>
+        </label>
+
+        <p id="createStatus" class="dialog-sub" style="margin-top: 8px;"></p>
+
+        <div class="dialog-actions">
+          <button value="cancel" class="btn btn-ghost">取消</button>
+          <button id="createConfirmBtn" value="ok" class="btn btn-primary" type="submit">确认创建</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Edit Account Dialog -->
+    <dialog id="editAccountDialog">
+      <form method="dialog" id="editAccountForm">
+        <div class="dialog-head">
+          <div>
+            <h3>账号详情与编辑</h3>
+            <p class="dialog-sub">可修改备注名称；AK 与 CK 为只读明文，仅支持复制</p>
+          </div>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+
+        <label class="field" style="margin-bottom: 12px;">
+          <span class="field-label">备注名（最多 16 字）</span>
+          <input id="editAccountName" maxlength="16" required />
+        </label>
+
+        <label class="field" style="margin-bottom: 12px;">
+          <span class="field-label">Access Key ID (AK)</span>
+          <div class="input-wrap">
+            <input id="editAccountAk" class="mono readonly-input" type="text" readonly />
+            <button type="button" id="copyEditAkBtn" class="input-action" title="复制 AK" aria-label="复制 AK">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+          </div>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Secret Access Key (CK)</span>
+          <div class="input-wrap">
+            <input id="editAccountCk" class="mono readonly-input" type="text" readonly />
+            <button type="button" id="copyEditCkBtn" class="input-action" title="复制 CK" aria-label="复制 CK">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+          </div>
+        </label>
+
+        <p id="editAccountStatus" class="dialog-sub" style="margin-top: 8px;"></p>
+
+        <div class="dialog-actions">
+          <button value="cancel" class="btn btn-ghost">取消</button>
+          <button id="editAccountSaveBtn" value="ok" class="btn btn-primary" type="submit">保存备注</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Confirm Dialog -->
+    <dialog id="confirmDialog">
+      <form method="dialog" id="confirmForm">
+        <div class="dialog-head">
+          <h3 id="confirmTitle">确认操作</h3>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+        <p id="confirmText" class="confirm-text"></p>
+        <label id="confirmField" class="field hidden">
+          <span class="field-label">请输入实例名称或 ID 以确认</span>
+          <input id="confirmInput" class="mono" placeholder="输入名称或实例 ID" />
+        </label>
+        <div class="dialog-actions">
+          <button value="cancel" class="btn btn-ghost">取消</button>
+          <button id="confirmSubmit" value="ok" class="btn btn-primary">确认执行</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

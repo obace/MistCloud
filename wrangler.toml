@@ -1,0 +1,19 @@
+name = "aws-panel"
+main = "src/index.js"
+compatibility_date = "2025-07-18"
+
+routes = [
+  { pattern = "ozweb.cn", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aws-panel"
+database_id = "8985e6f9-07b7-4615-afba-718d99de547b"
+migrations_dir = "migrations"

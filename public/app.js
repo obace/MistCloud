@@ -1,0 +1,1166 @@
+const REGION_NAMES = {
+  "us-east-1": "弗吉尼亚",
+  "us-east-2": "俄亥俄",
+  "us-west-1": "北加州",
+  "us-west-2": "俄勒冈",
+  "af-south-1": "开普敦",
+  "ap-east-1": "香港",
+  "ap-east-2": "台北",
+  "ap-south-1": "孟买",
+  "ap-south-2": "海得拉巴",
+  "ap-southeast-1": "新加坡",
+  "ap-southeast-2": "悉尼",
+  "ap-southeast-3": "雅加达",
+  "ap-southeast-4": "墨尔本",
+  "ap-southeast-5": "马来西亚",
+  "ap-southeast-6": "新西兰",
+  "ap-southeast-7": "泰国",
+  "ap-northeast-1": "东京",
+  "ap-northeast-2": "首尔",
+  "ap-northeast-3": "大阪",
+  "ca-central-1": "加拿大中部",
+  "ca-west-1": "卡尔加里",
+  "eu-central-1": "法兰克福",
+  "eu-central-2": "苏黎世",
+  "eu-west-1": "爱尔兰",
+  "eu-west-2": "伦敦",
+  "eu-west-3": "巴黎",
+  "eu-south-1": "米兰",
+  "eu-south-2": "西班牙",
+  "eu-north-1": "斯德哥尔摩",
+  "il-central-1": "特拉维夫",
+  "mx-central-1": "墨西哥",
+  "me-south-1": "巴林",
+  "me-central-1": "阿联酋",
+  "sa-east-1": "圣保罗",
+  "cn-north-1": "北京",
+  "cn-northwest-1": "宁夏",
+  "us-gov-east-1": "GovCloud 东",
+  "us-gov-west-1": "GovCloud 西",
+};
+
+function shortZone(region, zone) {
+  if (!zone) return region || "";
+  if (zone.startsWith(`${region}-`)) return zone.slice(region.length + 1);
+  if (zone.startsWith(region)) return zone.slice(region.length);
+  return zone;
+}
+
+const COMMON_REGIONS = ["us-east-1", "us-west-2", "ap-northeast-1", "ap-southeast-1", "eu-west-1"];
+
+const state = {
+  view: "accounts",
+  accounts: [],
+  accountId: "",
+  regions: [],
+  lightsailRegions: [],
+  selectedRegions: (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("aws-panel-regions") || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  })(),
+  instances: [],
+  scannedRegions: { ec2: [], lightsail: [] },
+  selectedKeys: new Set(),
+  stateFilter: { ec2: "all", lightsail: "all" },
+};
+
+const $ = (id) => document.getElementById(id);
+let toastTimer = null;
+
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  $("themeIconSun")?.classList.toggle("hidden", !isDark);
+  $("themeIconMoon")?.classList.toggle("hidden", isDark);
+  localStorage.setItem("aws-panel-theme", isDark ? "dark" : "light");
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("aws-panel-theme");
+  applyTheme(saved || "light");
+}
+
+function showToast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2000);
+}
+
+async function copyText(text) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`已复制：${text}`);
+  } catch {
+    showToast("复制失败");
+  }
+}
+
+const COPY_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "请求失败");
+  return data;
+}
+
+function show(view) {
+  $("loginView").classList.toggle("hidden", view !== "login");
+  $("appView").classList.toggle("hidden", view !== "app");
+}
+
+function kindLabel(kind) {
+  return { ec2: "EC2", lightsail: "Lightsail", wavelength: "Wavelength" }[kind] || kind;
+}
+
+function stateLabel(value) {
+  return {
+    running: "运行中",
+    stopped: "已停止",
+    pending: "启动中",
+    stopping: "关机中",
+    shutting_down: "终止中",
+    terminated: "已终止",
+  }[value] || value || "未知";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function ipLabel(type) {
+  return {
+    elastic: "弹性 IP",
+    public: "动态公网 IP",
+    carrier: "Carrier IP",
+    static: "静态 IP",
+    none: "无公网 IP",
+  }[type] || type;
+}
+
+function regionLabel(region) {
+  return REGION_NAMES[region] || region;
+}
+
+function scanKind() {
+  return state.view === "lightsail" ? "lightsail" : "ec2";
+}
+
+function scanKindLabel(kind = scanKind()) {
+  return kind === "lightsail" ? "Lightsail" : "EC2";
+}
+
+function availableRegions() {
+  return scanKind() === "lightsail" ? state.lightsailRegions : state.regions;
+}
+
+function instanceKey(instance) {
+  return `${instance.kind}:${instance.region}:${instance.id}`;
+}
+
+function currentAccount() {
+  return state.accounts.find((account) => account.id === state.accountId) || null;
+}
+
+function updateActiveAccountPill() {
+  const pill = $("activeAccountPill");
+  const select = $("activeAccountSelect");
+  if (!state.accounts.length) {
+    pill.classList.add("hidden");
+    return;
+  }
+  select.innerHTML = state.accounts
+    .map((account) => `<option value="${escapeHtml(account.id)}" ${account.id === state.accountId ? "selected" : ""}>${escapeHtml(account.name)}</option>`)
+    .join("");
+  pill.classList.remove("hidden");
+}
+
+function noticeId() {
+  if (state.view === "lightsail") return "lightsailNotice";
+  if (state.view === "ec2") return "ec2Notice";
+  return "accountNotice";
+}
+
+function setNotice(message) {
+  for (const id of ["accountNotice", "ec2Notice", "lightsailNotice"]) {
+    $(id).textContent = "";
+    $(id).classList.add("hidden");
+  }
+  if (!message) return;
+  const node = $(noticeId());
+  node.textContent = message;
+  node.classList.remove("hidden");
+}
+
+function setRegionStatus(message) {
+  $("regionStatus").textContent = message;
+}
+
+const VALID_VIEWS = ["accounts", "ec2", "lightsail", "logs"];
+
+function viewFromHash() {
+  const name = location.hash.replace(/^#/, "");
+  return VALID_VIEWS.includes(name) ? name : "accounts";
+}
+
+function showView(view, updateHash = true) {
+  const next = VALID_VIEWS.includes(view) ? view : "accounts";
+  state.view = next;
+  state.selectedKeys.clear();
+  for (const name of VALID_VIEWS) {
+    $(`${name}View`).classList.toggle("hidden", name !== next);
+  }
+  document.querySelectorAll("[data-nav]").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.nav === next);
+  });
+  if (updateHash && location.hash !== `#${next}`) {
+    history.replaceState(null, "", `#${next}`);
+  }
+  if (next === "ec2" || next === "lightsail") renderInstances();
+  if (next === "accounts") renderAccounts();
+}
+
+function renderAccounts() {
+  updateActiveAccountPill();
+  const query = $("accountSearch").value.trim().toLowerCase();
+  const accounts = state.accounts.filter((account) =>
+    !query || `${account.name} ${account.accessKeyId}`.toLowerCase().includes(query),
+  );
+  $("accountList").innerHTML = accounts
+    .map(
+      (account, index) => {
+        const isActive = account.id === state.accountId;
+        const ec2Count = account.ec2Count || 0;
+        const lsCount = account.lightsailCount || 0;
+        return `
+      <article class="account-card ${isActive ? "active" : ""}">
+        <div class="account-card-head">
+          <div class="account-title-wrap">
+            <div class="account-title-row">
+              <span class="account-index mono">#${String(index + 1).padStart(2, "0")}</span>
+              <strong class="account-name">${escapeHtml(account.name)}</strong>
+              ${isActive ? `<span class="status-badge blue"><span class="s-dot"></span><span>当前</span></span>` : ""}
+            </div>
+            <div class="account-sub-row">
+              <span class="account-date">添加于 ${escapeHtml((account.createdAt || "").slice(0, 10) || "-")}</span>
+            </div>
+          </div>
+          <div class="account-head-right">
+            <button class="copy-btn" type="button" data-edit-account="${escapeHtml(account.id)}" title="编辑备注 / 查看 AK CK" aria-label="编辑账号">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+            </button>
+            <button class="copy-btn account-del-btn" type="button" data-delete-account="${escapeHtml(account.id)}" title="移除账号" aria-label="移除账号">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="account-tiles">
+          <button class="service-tile" type="button" data-open-account="${escapeHtml(account.id)}" data-open-view="ec2">
+            <div class="tile-top">
+              <span class="tile-label">EC2 实例</span>
+              <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </div>
+            <div class="tile-val mono">${ec2Count}</div>
+          </button>
+          <button class="service-tile" type="button" data-open-account="${escapeHtml(account.id)}" data-open-view="lightsail">
+            <div class="tile-top">
+              <span class="tile-label">Lightsail</span>
+              <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </div>
+            <div class="tile-val mono">${lsCount}</div>
+          </button>
+        </div>
+      </article>`;
+      },
+    )
+    .join("") || `<div class="empty">还没有账号。点击右上角「添加账号」保存一组 AWS IAM 密钥。</div>`;
+}
+
+function renderRegions() {
+  const regions = availableRegions();
+  const query = ($("regionSearchInput")?.value || "").trim().toLowerCase();
+  const filtered = regions.filter(
+    (region) => !query || `${region} ${regionLabel(region)}`.toLowerCase().includes(query),
+  );
+  $("regionList").innerHTML = filtered
+    .map((region) => {
+      const checked = state.selectedRegions.includes(region) ? "checked" : "";
+      return `<label><input type="checkbox" value="${escapeHtml(region)}" ${checked} /><span class="region-name"><strong>${escapeHtml(regionLabel(region))}</strong><small>${escapeHtml(region)}</small></span></label>`;
+    })
+    .join("") || `<p class="muted">${regions.length ? "没有匹配的区域。" : "选择账号后读取区域。"}</p>`;
+}
+
+function renderLoadAccounts() {
+  $("loadAccountSelect").innerHTML = state.accounts
+    .map((account) => `<option value="${escapeHtml(account.id)}" ${account.id === state.accountId ? "selected" : ""}>${escapeHtml(account.name)}</option>`)
+    .join("");
+}
+
+function visibleInstances(kind) {
+  const query = $(kind === "lightsail" ? "lightsailSearch" : "ec2Search").value.trim().toLowerCase();
+  const filterState = state.stateFilter[kind] || "all";
+  return state.instances.filter((instance) => {
+    const matchKind = kind === "lightsail" ? instance.kind === "lightsail" : instance.kind !== "lightsail";
+    if (!matchKind) return false;
+    if (filterState !== "all" && instance.state !== filterState) return false;
+    if (!query) return true;
+    return [instance.name, instance.id, instance.publicIp, instance.privateIp, instance.region, regionLabel(instance.region), kindLabel(instance.kind)]
+      .join(" ")
+      .toLowerCase()
+      .includes(query);
+  });
+}
+
+function instanceCard(instance) {
+  const key = instanceKey(instance);
+  const checked = state.selectedKeys.has(key) ? "checked" : "";
+  const statusClass = instance.state === "running" ? "green" : instance.state === "stopped" ? "orange" : "blue";
+  return `
+    <article class="instance-card ${instance.state === "running" ? "is-running" : instance.state === "stopped" ? "is-stopped" : ""} ${instance.kind === "wavelength" ? "is-wavelength" : ""}">
+      <div class="inst-head">
+        <label class="inst-select">
+          <input class="check" type="checkbox" data-select-instance="${escapeHtml(key)}" ${checked} />
+          <span class="inst-name">${escapeHtml(instance.name)}</span>
+        </label>
+        <span class="status-badge ${statusClass}">
+          <span class="s-dot"></span>
+          <span>${escapeHtml(stateLabel(instance.state))}</span>
+        </span>
+      </div>
+
+      <div class="tags">
+        <span class="tag blue">${escapeHtml(kindLabel(instance.kind))}</span>
+        <span class="tag mono">${escapeHtml(instance.instanceType || "未知规格")}</span>
+        <span class="tag">${escapeHtml(ipLabel(instance.ipType))}</span>
+      </div>
+
+      <div class="meta-table">
+        ${instance.id !== instance.name ? `
+        <div class="meta-row">
+          <span class="meta-label">实例 ID</span>
+          <span class="meta-val mono">
+            <span>${escapeHtml(instance.id)}</span>
+            <button class="copy-btn" type="button" data-copy="${escapeHtml(instance.id)}" title="复制实例 ID">${COPY_ICON}</button>
+          </span>
+        </div>` : ""}
+        <div class="meta-row">
+          <span class="meta-label">区域</span>
+          <span class="meta-val" title="${escapeHtml(`${instance.region} / ${instance.zone || instance.region}`)}">
+            <span>${escapeHtml(regionLabel(instance.region))} · <span class="mono">${escapeHtml(shortZone(instance.region, instance.zone))}</span></span>
+          </span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">公网 IP</span>
+          <span class="meta-val mono">
+            <span>${escapeHtml(instance.publicIp || "无公网 IP")}</span>
+            ${instance.publicIp ? `<button class="copy-btn" type="button" data-copy="${escapeHtml(instance.publicIp)}" title="复制公网 IP">${COPY_ICON}</button>` : ""}
+          </span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">内网 IP</span>
+          <span class="meta-val mono">
+            <span>${escapeHtml(instance.privateIp || "-")}</span>
+            ${instance.privateIp ? `<button class="copy-btn" type="button" data-copy="${escapeHtml(instance.privateIp)}" title="复制内网 IP">${COPY_ICON}</button>` : ""}
+          </span>
+        </div>
+      </div>
+
+      <div class="card-actions">
+        ${instance.state === "running"
+          ? `<button class="card-btn" data-action="stop" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">关机</button>`
+          : `<button class="card-btn start" data-action="start" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">开机</button>`}
+        <button class="card-btn" data-action="change-ip" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="更换公网 IP">换 IP</button>
+        <button class="card-btn danger icon-only" data-action="delete" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="删除实例" aria-label="删除实例">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+        </button>
+      </div>
+    </article>`;
+}
+
+function updateStatsAndSelectAll(kind, visibleRows) {
+  const allOfKind = state.instances.filter((item) =>
+    kind === "lightsail" ? item.kind === "lightsail" : item.kind !== "lightsail",
+  );
+  const running = allOfKind.filter((i) => i.state === "running").length;
+  const stopped = allOfKind.filter((i) => i.state === "stopped").length;
+  const selected = allOfKind.filter((i) => state.selectedKeys.has(instanceKey(i))).length;
+
+  const latestSync = allOfKind
+    .map((i) => i.updatedAt || "")
+    .filter(Boolean)
+    .sort()
+    .pop();
+  const syncText = latestSync ? latestSync.slice(0, 16).replace("T", " ") : "";
+
+  const statsEl = $(kind === "lightsail" ? "lightsailStats" : "ec2Stats");
+  if (statsEl) {
+    statsEl.innerHTML = allOfKind.length
+      ? `<span class="stat-pill">共 ${allOfKind.length} 台</span>
+         <span class="stat-pill green"><span class="s-dot"></span>运行 ${running}</span>
+         <span class="stat-pill amber"><span class="s-dot"></span>停止 ${stopped}</span>
+         ${selected ? `<span class="stat-pill">已选 ${selected}</span>` : ""}
+         ${syncText ? `<span class="stat-pill" title="数据库缓存时间">同步 ${escapeHtml(syncText)} UTC</span>` : ""}`
+      : "";
+  }
+
+  const bulkBar = $(kind === "lightsail" ? "lightsailBulkBar" : "ec2BulkBar");
+  if (bulkBar) bulkBar.classList.toggle("hidden", selected === 0);
+
+  const selectAllEl = $(kind === "lightsail" ? "lightsailSelectAll" : "ec2SelectAll");
+  if (selectAllEl) {
+    selectAllEl.checked = visibleRows.length > 0 && visibleRows.every((i) => state.selectedKeys.has(instanceKey(i)));
+    selectAllEl.indeterminate =
+      visibleRows.some((i) => state.selectedKeys.has(instanceKey(i))) && !selectAllEl.checked;
+  }
+}
+
+function renderInstances() {
+  const ec2Rows = visibleInstances("ec2");
+  const lightsailRows = visibleInstances("lightsail");
+  $("ec2Grid").innerHTML = ec2Rows.length
+    ? ec2Rows.map(instanceCard).join("")
+    : `<div class="empty">暂无实例数据。点击右上角「加载实例」选择账号和区域开始扫描。</div>`;
+  $("lightsailGrid").innerHTML = lightsailRows.length
+    ? lightsailRows.map(instanceCard).join("")
+    : `<div class="empty">暂无实例数据。点击右上角「加载实例」选择账号和区域开始扫描。</div>`;
+  updateStatsAndSelectAll("ec2", ec2Rows);
+  updateStatsAndSelectAll("lightsail", lightsailRows);
+}
+
+function renderAudit(logs) {
+  $("auditList").innerHTML = (logs || [])
+    .map(
+      (log) => `
+      <div class="audit-item">
+        <span class="audit-badge ${log.ok ? "ok" : "fail"}">${log.ok ? "成功" : "失败"}</span>
+        <div class="audit-main">
+          <div class="audit-title">
+            <strong>${escapeHtml(log.action)}</strong>
+            ${log.target ? `<span class="audit-target">${escapeHtml(log.target)}</span>` : ""}
+          </div>
+          ${log.detail ? `<div class="audit-detail">${escapeHtml(log.detail)}</div>` : ""}
+        </div>
+        <div class="audit-time">${escapeHtml(log.created_at)}</div>
+      </div>`,
+    )
+    .join("") || `<div class="empty">还没有操作记录。</div>`;
+}
+
+async function loadAccounts() {
+  const data = await api("/api/accounts");
+  state.accounts = data.accounts || [];
+  const savedId = localStorage.getItem("aws-panel-account") || "";
+  if (savedId && state.accounts.some((a) => a.id === savedId)) {
+    state.accountId = savedId;
+  } else if (!state.accounts.some((a) => a.id === state.accountId)) {
+    state.accountId = state.accounts[0]?.id || "";
+  }
+  if (state.accountId) localStorage.setItem("aws-panel-account", state.accountId);
+  renderAccounts();
+  renderLoadAccounts();
+}
+
+async function loadCachedInstances() {
+  if (!state.accountId) {
+    state.instances = [];
+    renderInstances();
+    return;
+  }
+  const data = await api(`/api/instances/cached?accountId=${encodeURIComponent(state.accountId)}`);
+  state.instances = data.instances || [];
+  state.selectedKeys.clear();
+  renderInstances();
+}
+
+async function loadRegions(forceRefresh = false) {
+  if (!state.accountId) {
+    setRegionStatus("请先添加并选择一个 AWS 账号，再读取可用区。");
+    return;
+  }
+  const button = $("loadRegionsBtn");
+  button.disabled = true;
+  button.textContent = "正在读取…";
+  setRegionStatus(forceRefresh ? "正在向 AWS 读取可用区域…" : "正在加载可用区域…");
+  try {
+    const data = await api(
+      `/api/regions?accountId=${encodeURIComponent(state.accountId)}${forceRefresh ? "&refresh=1" : ""}`,
+    );
+    state.regions = [...new Set(data.ec2Regions || [])].sort();
+    state.lightsailRegions = [...new Set(data.lightsailRegions || [])].sort();
+    const regions = availableRegions();
+    if (!Array.isArray(state.selectedRegions)) state.selectedRegions = [];
+    state.selectedRegions = state.selectedRegions.filter((region) => regions.includes(region));
+    if (!state.selectedRegions.length) {
+      state.selectedRegions = regions.filter((region) => COMMON_REGIONS.includes(region));
+    }
+    renderRegions();
+    const cacheTag = data.cached ? "（来自数据库缓存）" : "";
+    setRegionStatus(regions.length ? `已读取 ${regions.length} 个 ${scanKindLabel()} 区域${cacheTag}` : `没有可用的 ${scanKindLabel()} 区域`);
+  } catch (error) {
+    setRegionStatus(error.message || "读取可用区失败");
+    throw error;
+  } finally {
+    button.disabled = false;
+    button.textContent = "读取可用区";
+  }
+}
+
+async function refreshInventory(regionsOverride) {
+  if (!state.accountId) {
+    setNotice("请先添加并选择一个 AWS 账号。");
+    return;
+  }
+  const kind = scanKind();
+  const regions = Array.isArray(regionsOverride)
+    ? regionsOverride
+    : [...(state.scannedRegions[kind] || [])];
+  if (!regions.length) {
+    setNotice("请至少勾选一个区域。");
+    return;
+  }
+  state.scannedRegions[kind] = regions;
+  state.selectedRegions = regions;
+  localStorage.setItem("aws-panel-regions", JSON.stringify(regions));
+  const instances = [];
+  const errors = [];
+  const queue = [...regions];
+  let finished = 0;
+  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+    while (queue.length) {
+      const region = queue.shift();
+      setNotice(`正在扫描 ${scanKindLabel(kind)} ${regionLabel(region)}（${finished + 1}/${regions.length}）…`);
+      try {
+        const data = await api(
+          `/api/inventory?accountId=${encodeURIComponent(state.accountId)}&regions=${encodeURIComponent(region)}&kind=${encodeURIComponent(kind)}`,
+        );
+        instances.push(...(data.instances || []));
+        errors.push(...(data.errors || []));
+      } catch (error) {
+        errors.push(`${regionLabel(region)}：${error.message}`);
+      }
+      finished += 1;
+    }
+  });
+  await Promise.all(workers);
+  const kept = state.instances.filter((item) =>
+    kind === "lightsail" ? item.kind !== "lightsail" : item.kind === "lightsail",
+  );
+  state.instances = [...kept, ...instances];
+  state.selectedKeys.clear();
+  renderInstances();
+  const count = instances.filter((item) => (kind === "lightsail" ? item.kind === "lightsail" : item.kind !== "lightsail")).length;
+  setNotice(errors.length ? errors.join("； ") : `已扫描 ${regions.length} 个区域，共发现 ${count} 台 ${scanKindLabel(kind)} 实例。`);
+  const audit = await api("/api/audit");
+  renderAudit(audit.logs);
+}
+
+async function openLoader() {
+  if (!state.accounts.length) {
+    showView("accounts");
+    setNotice("请先添加一个 AWS 账号。");
+    return;
+  }
+  $("loadDialogTitle").textContent = `加载 ${scanKindLabel()} 实例`;
+  $("regionSearchInput").value = "";
+  renderLoadAccounts();
+  $("loadDialog").showModal();
+  if (!state.regions.length) {
+    try {
+      await loadRegions();
+    } catch (error) {
+      setRegionStatus(error.message);
+    }
+  } else {
+    const regions = availableRegions();
+    state.selectedRegions = state.selectedRegions.filter((region) => regions.includes(region));
+    if (!state.selectedRegions.length) {
+      state.selectedRegions = regions.filter((region) => COMMON_REGIONS.includes(region));
+    }
+    renderRegions();
+    setRegionStatus(regions.length ? `已读取 ${regions.length} 个 ${scanKindLabel()} 区域` : `没有可用的 ${scanKindLabel()} 区域`);
+  }
+}
+
+function confirmAction({ title, text, needName }) {
+  $("confirmTitle").textContent = title;
+  $("confirmText").textContent = text;
+  $("confirmField").classList.toggle("hidden", !needName);
+  $("confirmInput").value = "";
+  $("confirmDialog").showModal();
+  return new Promise((resolve) => {
+    $("confirmForm").onsubmit = (event) => {
+      const value = event.submitter?.value || "cancel";
+      resolve(value === "ok" ? { ok: true, confirmName: $("confirmInput").value.trim() } : { ok: false });
+    };
+  });
+}
+
+async function runAction(target) {
+  const payload = {
+    accountId: state.accountId,
+    action: target.action,
+    kind: target.kind,
+    region: target.region,
+    id: target.id,
+  };
+  const instance = state.instances.find((item) => item.id === payload.id && item.region === payload.region);
+  if (!instance) {
+    setNotice("找不到这台机器，请先重新加载实例。");
+    return;
+  }
+  if (payload.action === "delete") {
+    const confirmed = await confirmAction({
+      title: "删除机器",
+      text: `这会永久删除 ${instance.name}。请输入实例名称或 ID 确认。`,
+      needName: true,
+    });
+    if (!confirmed.ok) return;
+    payload.confirmName = confirmed.confirmName;
+  }
+  if (payload.action === "change-ip") {
+    const hint = await api("/api/instances/hint", { method: "POST", body: JSON.stringify(payload) });
+    const confirmed = await confirmAction({
+      title: "更换 IP",
+      text: hint.hint,
+      needName: false,
+    });
+    if (!confirmed.ok) return;
+  }
+  try {
+    const result = await api("/api/instances/action", { method: "POST", body: JSON.stringify(payload) });
+    setNotice(result.message || "操作已提交");
+    await loadCachedInstances();
+  } catch (error) {
+    setNotice(error.message);
+  }
+}
+
+function selectedInstances() {
+  return state.instances.filter((instance) => state.selectedKeys.has(instanceKey(instance)));
+}
+
+async function runBulk(action) {
+  const rows = selectedInstances().filter((instance) =>
+    state.view === "lightsail" ? instance.kind === "lightsail" : instance.kind !== "lightsail",
+  );
+  if (!rows.length) {
+    setNotice("请先勾选要操作的实例。");
+    return;
+  }
+  if ((action === "delete" || action === "change-ip") && rows.length !== 1) {
+    setNotice(action === "delete" ? "删除一次只处理一台机器。" : "更换 IP 一次只处理一台机器。");
+    return;
+  }
+  if (action === "delete" || action === "change-ip") {
+    await runAction({ action, ...rows[0] });
+    return;
+  }
+  setNotice(`正在${action === "start" ? "开机" : "关机"} ${rows.length} 台机器…`);
+  const errors = [];
+  for (const instance of rows) {
+    try {
+      await api("/api/instances/action", {
+        method: "POST",
+        body: JSON.stringify({
+          accountId: state.accountId,
+          action,
+          kind: instance.kind,
+          region: instance.region,
+          id: instance.id,
+        }),
+      });
+    } catch (error) {
+      errors.push(`${instance.name}：${error.message}`);
+    }
+  }
+  await loadCachedInstances();
+  if (errors.length) setNotice(errors.join("； "));
+}
+
+async function boot() {
+  try {
+    await api("/api/session");
+    show("app");
+    const targetView = viewFromHash();
+    await loadAccounts();
+    if (state.accountId) {
+      await Promise.all([
+        loadRegions(false).catch(() => {}),
+        loadCachedInstances().catch(() => {}),
+      ]);
+    }
+    showView(targetView, true);
+    const audit = await api("/api/audit");
+    renderAudit(audit.logs);
+  } catch {
+    show("login");
+  }
+}
+
+initTheme();
+
+$("themeToggleBtn").addEventListener("click", () => {
+  const isDark = document.documentElement.dataset.theme === "dark";
+  applyTheme(isDark ? "light" : "dark");
+});
+
+$("togglePasswordBtn").addEventListener("click", () => {
+  const input = $("passwordInput");
+  input.type = input.type === "password" ? "text" : "password";
+});
+
+$("loginForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("loginError").textContent = "";
+  try {
+    await api("/api/login", { method: "POST", body: JSON.stringify({ password: $("passwordInput").value }) });
+    $("passwordInput").value = "";
+    await boot();
+  } catch (error) {
+    $("loginError").textContent = error.message;
+  }
+});
+
+$("logoutBtn").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST", body: "{}" });
+  show("login");
+});
+
+$("homeBtn").addEventListener("click", (event) => {
+  event.preventDefault();
+  showView("accounts");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+window.addEventListener("hashchange", async () => {
+  const target = viewFromHash();
+  showView(target, false);
+  if ((target === "ec2" || target === "lightsail") && state.accountId) {
+    await loadCachedInstances().catch(() => {});
+  }
+});
+
+$("activeAccountSelect").addEventListener("change", async () => {
+  state.accountId = $("activeAccountSelect").value;
+  localStorage.setItem("aws-panel-account", state.accountId);
+  state.regions = [];
+  state.lightsailRegions = [];
+  state.scannedRegions = { ec2: [], lightsail: [] };
+  renderAccounts();
+  renderLoadAccounts();
+  await Promise.all([
+    loadRegions(false).catch(() => {}),
+    loadCachedInstances().catch(() => {}),
+  ]);
+  const acc = currentAccount();
+  if (acc) showToast(`已切换账号：${acc.name}`);
+});
+
+document.querySelectorAll("[data-nav]").forEach((tab) => {
+  tab.addEventListener("click", async () => {
+    const target = tab.dataset.nav;
+    showView(target);
+    if ((target === "ec2" || target === "lightsail") && state.accountId) {
+      await loadCachedInstances().catch(() => {});
+    }
+    if (target === "logs") {
+      const audit = await api("/api/audit");
+      renderAudit(audit.logs);
+    }
+  });
+});
+
+document.querySelectorAll("[data-back]").forEach((button) => {
+  button.addEventListener("click", () => showView("accounts"));
+});
+
+$("toggleAccountForm").addEventListener("click", () => $("accountForm").classList.toggle("hidden"));
+$("reloadAccountsBtn").addEventListener("click", () => loadAccounts().catch((error) => setNotice(error.message)));
+$("accountSearch").addEventListener("input", renderAccounts);
+$("accountForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("accountName").value,
+        accessKeyId: $("accessKeyId").value,
+        secretAccessKey: $("secretAccessKey").value,
+      }),
+    });
+    $("accountForm").reset();
+    $("accountForm").classList.add("hidden");
+    await loadAccounts();
+    await loadRegions();
+    showToast("账号已保存并校验成功");
+  } catch (error) {
+    setNotice(error.message);
+  }
+});
+
+$("accountList").addEventListener("click", async (event) => {
+  const copyBtn = event.target.closest("[data-copy]");
+  if (copyBtn) {
+    copyText(copyBtn.dataset.copy);
+    return;
+  }
+  const editButton = event.target.closest("[data-edit-account]");
+  const openButton = event.target.closest("[data-open-account]");
+  const deleteButton = event.target.closest("[data-delete-account]");
+  const editId = editButton?.dataset.editAccount;
+  const openId = openButton?.dataset.openAccount;
+  const deleteId = deleteButton?.dataset.deleteAccount;
+  if (editId) {
+    openEditAccount(editId);
+    return;
+  }
+  if (openId) {
+    state.accountId = openId;
+    localStorage.setItem("aws-panel-account", state.accountId);
+    state.scannedRegions = { ec2: [], lightsail: [] };
+    renderAccounts();
+    const targetView = openButton.dataset.openView;
+    showView(targetView);
+    await loadCachedInstances().catch(() => {});
+    const hasRows = state.instances.some((item) =>
+      targetView === "lightsail" ? item.kind === "lightsail" : item.kind !== "lightsail",
+    );
+    if (!hasRows) {
+      await openLoader();
+    }
+  }
+  if (deleteId && window.confirm("从面板移除这个账号及其所有缓存的实例与日志？AWS 上的机器不会被删除。")) {
+    await api(`/api/accounts/${deleteId}`, { method: "DELETE" });
+    if (state.accountId === deleteId) {
+      state.accountId = "";
+      state.scannedRegions = { ec2: [], lightsail: [] };
+    }
+    state.instances = [];
+    await loadAccounts();
+  }
+});
+
+$("loadEc2Btn").addEventListener("click", () => openLoader());
+$("loadLightsailBtn").addEventListener("click", () => openLoader());
+$("loadAccountSelect").addEventListener("change", async () => {
+  state.accountId = $("loadAccountSelect").value;
+  state.regions = [];
+  state.lightsailRegions = [];
+  state.instances = [];
+  state.scannedRegions = { ec2: [], lightsail: [] };
+  updateActiveAccountPill();
+  await loadRegions().catch((error) => setRegionStatus(error.message));
+});
+$("loadRegionsBtn").addEventListener("click", () => loadRegions(true).catch((error) => setRegionStatus(error.message)));
+$("regionSearchInput").addEventListener("input", renderRegions);
+
+$("regionSelectCommonBtn").addEventListener("click", () => {
+  const regions = availableRegions();
+  state.selectedRegions = regions.filter((r) => COMMON_REGIONS.includes(r));
+  renderRegions();
+});
+$("regionSelectAllBtn").addEventListener("click", () => {
+  state.selectedRegions = [...availableRegions()];
+  renderRegions();
+});
+$("regionClearBtn").addEventListener("click", () => {
+  state.selectedRegions = [];
+  renderRegions();
+});
+$("regionList").addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.type !== "checkbox") return;
+  if (input.checked) {
+    if (!state.selectedRegions.includes(input.value)) state.selectedRegions.push(input.value);
+  } else {
+    state.selectedRegions = state.selectedRegions.filter((r) => r !== input.value);
+  }
+});
+
+$("loadForm").addEventListener("submit", (event) => {
+  if ((event.submitter?.value || "cancel") !== "ok") return;
+  const regions = [...state.selectedRegions];
+  refreshInventory(regions).catch((error) => setNotice(error.message));
+});
+
+$("ec2Search").addEventListener("input", renderInstances);
+$("lightsailSearch").addEventListener("input", renderInstances);
+
+document.querySelectorAll("[data-filter-group]").forEach((group) => {
+  const kind = group.dataset.filterGroup;
+  group.addEventListener("click", (event) => {
+    const pill = event.target.closest("[data-state-filter]");
+    if (!pill) return;
+    state.stateFilter[kind] = pill.dataset.stateFilter;
+    group.querySelectorAll("[data-state-filter]").forEach((b) => b.classList.toggle("active", b === pill));
+    renderInstances();
+  });
+});
+
+for (const [id, kind] of [["ec2SelectAll", "ec2"], ["lightsailSelectAll", "lightsail"]]) {
+  $(id).addEventListener("change", (event) => {
+    const rows = visibleInstances(kind);
+    for (const item of rows) {
+      const key = instanceKey(item);
+      if (event.target.checked) state.selectedKeys.add(key);
+      else state.selectedKeys.delete(key);
+    }
+    renderInstances();
+  });
+}
+
+$("reloadLogsBtn").addEventListener("click", async () => {
+  const audit = await api("/api/audit");
+  renderAudit(audit.logs);
+});
+
+$("clearLogsBtn").addEventListener("click", async () => {
+  if (!window.confirm("确定清空所有操作日志？")) return;
+  await api("/api/audit", { method: "DELETE" });
+  renderAudit([]);
+  showToast("操作日志已清空");
+});
+
+for (const gridId of ["ec2Grid", "lightsailGrid"]) {
+  $(gridId).addEventListener("click", (event) => {
+    const copyBtn = event.target.closest("[data-copy]");
+    if (copyBtn) {
+      copyText(copyBtn.dataset.copy);
+      return;
+    }
+    const button = event.target.closest("button[data-action]");
+    if (button) {
+      runAction({
+        action: button.dataset.action,
+        id: button.dataset.id,
+        kind: button.dataset.kind,
+        region: button.dataset.region,
+      });
+    }
+  });
+  $(gridId).addEventListener("change", (event) => {
+    const key = event.target.dataset.selectInstance;
+    if (!key) return;
+    if (event.target.checked) state.selectedKeys.add(key);
+    else state.selectedKeys.delete(key);
+    const kind = gridId === "lightsailGrid" ? "lightsail" : "ec2";
+    updateStatsAndSelectAll(kind, visibleInstances(kind));
+  });
+}
+
+document.querySelectorAll("[data-bulk]").forEach((button) => {
+  button.addEventListener("click", () => runBulk(button.dataset.bulk).catch((error) => setNotice(error.message)));
+});
+
+let createKind = "ec2";
+
+function generatePassword(length = 16) {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*";
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => chars[b % chars.length]).join("");
+}
+
+async function loadCreateOptions(kind, region) {
+  if (!state.accountId || !region) return;
+  $("createStatus").textContent = `正在读取 ${regionLabel(region)} 的可用区与配置…`;
+  $("createConfirmBtn").disabled = true;
+  try {
+    const data = await api(
+      `/api/create/options?accountId=${encodeURIComponent(state.accountId)}&kind=${encodeURIComponent(kind)}&region=${encodeURIComponent(region)}`,
+    );
+    $("createZoneSelect").innerHTML = (data.zones || [])
+      .map((z) => `<option value="${escapeHtml(z)}">${escapeHtml(z)}</option>`)
+      .join("");
+    if (kind === "lightsail") {
+      $("createLsBlueprintSelect").innerHTML = (data.blueprints || [])
+        .map((bp) => `<option value="${escapeHtml(bp.id)}" ${bp.id.includes("debian_12") ? "selected" : ""}>${escapeHtml(bp.name)}</option>`)
+        .join("");
+      $("createLsBundleSelect").innerHTML = (data.bundles || [])
+        .map((b) => {
+          const transfer = b.transfer >= 1024 ? `${(b.transfer / 1024).toFixed(b.transfer % 1024 === 0 ? 0 : 1)}TB` : `${b.transfer}GB`;
+          const netTag = b.ipv6Only ? "仅IPv6" : "IPv4+IPv6";
+          return `<option value="${escapeHtml(b.id)}">$${b.price}/月 · ${b.cpu}C/${b.ram}G · ${b.disk}G · ${transfer} · ${netTag} (${escapeHtml(b.id)})</option>`;
+        })
+        .join("");
+    } else {
+      $("createEc2OsSelect").innerHTML = (data.osPresets || [])
+        .map((os) => `<option value="${escapeHtml(os.id)}">${escapeHtml(os.label)}</option>`)
+        .join("");
+      $("createEc2TypeSelect").innerHTML = (data.instanceTypes || [])
+        .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === "t3.micro" ? "selected" : ""}>${escapeHtml(t.label)}</option>`)
+        .join("");
+    }
+    $("createStatus").textContent = `已就绪（${regionLabel(region)}）`;
+  } catch (error) {
+    $("createStatus").textContent = error.message || "读取配置失败";
+  } finally {
+    $("createConfirmBtn").disabled = false;
+  }
+}
+
+async function openCreator(kind) {
+  if (!state.accounts.length) {
+    showView("accounts");
+    setNotice("请先添加一个 AWS 账号。");
+    return;
+  }
+  createKind = kind;
+  $("createDialogTitle").textContent = kind === "lightsail" ? "创建 Lightsail 实例" : "创建 EC2 实例";
+  $("createEc2Fields").classList.toggle("hidden", kind !== "ec2");
+  $("createLightsailFields").classList.toggle("hidden", kind !== "lightsail");
+  $("createAccountSelect").innerHTML = state.accounts
+    .map((account) => `<option value="${escapeHtml(account.id)}" ${account.id === state.accountId ? "selected" : ""}>${escapeHtml(account.name)}</option>`)
+    .join("");
+  if (!$("createRootPwdInput").value) {
+    $("createRootPwdInput").value = generatePassword();
+  }
+  $("createNameInput").value = `${kind === "lightsail" ? "ls" : "ec2"}-${Math.random().toString(36).slice(2, 6)}`;
+  $("createDialog").showModal();
+
+  if (!state.regions.length) {
+    await loadRegions().catch(() => {});
+  }
+  const regions = kind === "lightsail" ? state.lightsailRegions : state.regions;
+  const preferred = state.selectedRegions.find((r) => regions.includes(r)) || regions[0] || "";
+  $("createRegionSelect").innerHTML = regions
+    .map((r) => `<option value="${escapeHtml(r)}" ${r === preferred ? "selected" : ""}>${escapeHtml(regionLabel(r))} (${escapeHtml(r)})</option>`)
+    .join("");
+  if (preferred) await loadCreateOptions(kind, preferred);
+}
+
+$("createEc2Btn").addEventListener("click", () => openCreator("ec2"));
+$("createLightsailBtn").addEventListener("click", () => openCreator("lightsail"));
+$("genRootPwdBtn").addEventListener("click", () => {
+  $("createRootPwdInput").value = generatePassword();
+});
+
+$("createAccountSelect").addEventListener("change", async () => {
+  state.accountId = $("createAccountSelect").value;
+  state.regions = [];
+  state.lightsailRegions = [];
+  updateActiveAccountPill();
+  await loadRegions().catch(() => {});
+  const regions = createKind === "lightsail" ? state.lightsailRegions : state.regions;
+  $("createRegionSelect").innerHTML = regions
+    .map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(regionLabel(r))} (${escapeHtml(r)})</option>`)
+    .join("");
+  if (regions[0]) await loadCreateOptions(createKind, regions[0]);
+});
+
+$("createRegionSelect").addEventListener("change", () => {
+  loadCreateOptions(createKind, $("createRegionSelect").value);
+});
+
+$("createForm").addEventListener("submit", async (event) => {
+  if ((event.submitter?.value || "cancel") !== "ok") return;
+  event.preventDefault();
+  const region = $("createRegionSelect").value;
+  const rootPassword = $("createRootPwdInput").value;
+  if (!rootPassword || rootPassword.length < 6) {
+    $("createStatus").textContent = "root 密码至少需要 6 位";
+    return;
+  }
+  const payload = {
+    accountId: state.accountId,
+    kind: createKind,
+    region,
+    zone: $("createZoneSelect").value,
+    name: $("createNameInput").value.trim(),
+    rootPassword,
+  };
+  if (createKind === "lightsail") {
+    payload.blueprintId = $("createLsBlueprintSelect").value;
+    payload.bundleId = $("createLsBundleSelect").value;
+  } else {
+    payload.osId = $("createEc2OsSelect").value;
+    payload.instanceType = $("createEc2TypeSelect").value || "t3.micro";
+    payload.diskSizeGb = Number($("createEc2DiskInput").value || 10);
+  }
+  $("createConfirmBtn").disabled = true;
+  $("createStatus").textContent = "正在提交创建请求…";
+  try {
+    const result = await api("/api/instances/create", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    $("createDialog").close();
+    setNotice(result.message || "实例创建已提交");
+    showToast("实例创建已提交");
+    await loadCachedInstances();
+  } catch (error) {
+    $("createStatus").textContent = error.message || "创建失败";
+  } finally {
+    $("createConfirmBtn").disabled = false;
+  }
+});
+
+let editingAccountId = "";
+
+async function openEditAccount(accountId) {
+  const account = state.accounts.find((a) => a.id === accountId);
+  if (!account) return;
+  editingAccountId = accountId;
+  $("editAccountName").value = account.name;
+  $("editAccountAk").value = "正在读取…";
+  $("editAccountCk").value = "正在读取…";
+  $("editAccountStatus").textContent = "";
+  $("editAccountDialog").showModal();
+  try {
+    const data = await api(`/api/accounts/${encodeURIComponent(accountId)}/credentials`);
+    $("editAccountName").value = data.name || account.name;
+    $("editAccountAk").value = data.accessKeyId || "";
+    $("editAccountCk").value = data.secretAccessKey || "";
+  } catch (error) {
+    $("editAccountAk").value = "";
+    $("editAccountCk").value = "";
+    $("editAccountStatus").textContent = error.message || "读取密钥失败";
+  }
+}
+
+$("copyEditAkBtn").addEventListener("click", () => copyText($("editAccountAk").value));
+$("copyEditCkBtn").addEventListener("click", () => copyText($("editAccountCk").value));
+
+$("editAccountForm").addEventListener("submit", async (event) => {
+  if ((event.submitter?.value || "cancel") !== "ok") return;
+  event.preventDefault();
+  const name = $("editAccountName").value.trim();
+  if (!name) {
+    $("editAccountStatus").textContent = "请填写备注名";
+    return;
+  }
+  $("editAccountSaveBtn").disabled = true;
+  $("editAccountStatus").textContent = "正在保存…";
+  try {
+    await api(`/api/accounts/${encodeURIComponent(editingAccountId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    $("editAccountDialog").close();
+    await loadAccounts();
+    updateActiveAccountPill();
+    showToast("账号备注已更新");
+  } catch (error) {
+    $("editAccountStatus").textContent = error.message || "保存失败";
+  } finally {
+    $("editAccountSaveBtn").disabled = false;
+  }
+});
+
+boot();
