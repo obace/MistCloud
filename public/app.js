@@ -146,12 +146,16 @@ function escapeHtml(value) {
 function ipLabel(type) {
   return {
     elastic: "弹性 IP",
-    public: "动态公网 IP",
+    public: "动态 IP",
     carrier: "Carrier IP",
     static: "静态 IP",
     none: "无公网 IP",
   }[type] || type;
 }
+
+const POWER_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>`;
+const SWAP_IP_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
+const GLOBE_ICON = `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`;
 
 function regionLabel(region) {
   return REGION_NAMES[region] || region;
@@ -329,15 +333,27 @@ function visibleInstances(kind) {
 
 function instanceCard(instance) {
   const key = instanceKey(instance);
-  const checked = state.selectedKeys.has(key) ? "checked" : "";
+  const isSelected = state.selectedKeys.has(key);
+  const checked = isSelected ? "checked" : "";
   const statusClass = instance.state === "running" ? "green" : instance.state === "stopped" ? "orange" : "blue";
+  const stateClass = instance.state === "running" ? "is-running" : instance.state === "stopped" ? "is-stopped" : "";
+  const ipBadgeClass = ["elastic", "carrier", "static"].includes(instance.ipType) ? "is-fixed" : "";
+  const hasPublicIp = Boolean(instance.publicIp);
+  const fullZone = `${instance.region} / ${instance.zone || instance.region}`;
+  const subText = instance.id !== instance.name
+    ? `<span class="inst-id mono" title="实例 ID">${escapeHtml(instance.id)}</span>
+       <button class="copy-btn mini" type="button" data-copy="${escapeHtml(instance.id)}" title="复制实例 ID" aria-label="复制实例 ID">${COPY_ICON}</button>`
+    : `<span class="inst-id mono" title="可用区">${escapeHtml(instance.zone || instance.region)}</span>`;
   return `
-    <article class="instance-card ${instance.state === "running" ? "is-running" : instance.state === "stopped" ? "is-stopped" : ""} ${instance.kind === "wavelength" ? "is-wavelength" : ""}">
+    <article class="instance-card ${stateClass} ${instance.kind === "wavelength" ? "is-wavelength" : ""} ${isSelected ? "is-selected" : ""}" data-card-key="${escapeHtml(key)}">
       <div class="inst-head">
-        <label class="inst-select">
-          <input class="check" type="checkbox" data-select-instance="${escapeHtml(key)}" ${checked} />
-          <span class="inst-name">${escapeHtml(instance.name)}</span>
-        </label>
+        <div class="inst-title-col">
+          <label class="inst-select">
+            <input class="check" type="checkbox" data-select-instance="${escapeHtml(key)}" ${checked} />
+            <span class="inst-name" title="${escapeHtml(instance.name)}">${escapeHtml(instance.name)}</span>
+          </label>
+          <div class="inst-sub">${subText}</div>
+        </div>
         <span class="status-badge ${statusClass}">
           <span class="s-dot"></span>
           <span>${escapeHtml(stateLabel(instance.state))}</span>
@@ -347,45 +363,32 @@ function instanceCard(instance) {
       <div class="tags">
         <span class="tag blue">${escapeHtml(kindLabel(instance.kind))}</span>
         <span class="tag mono">${escapeHtml(instance.instanceType || "未知规格")}</span>
-        <span class="tag">${escapeHtml(ipLabel(instance.ipType))}</span>
+        <span class="tag region-tag" title="${escapeHtml(fullZone)}">${GLOBE_ICON}<span>${escapeHtml(regionLabel(instance.region))} · <span class="mono">${escapeHtml(shortZone(instance.region, instance.zone))}</span></span></span>
       </div>
 
-      <div class="meta-table">
-        ${instance.id !== instance.name ? `
-        <div class="meta-row">
-          <span class="meta-label">实例 ID</span>
-          <span class="meta-val mono">
-            <span>${escapeHtml(instance.id)}</span>
-            <button class="copy-btn" type="button" data-copy="${escapeHtml(instance.id)}" title="复制实例 ID">${COPY_ICON}</button>
-          </span>
-        </div>` : ""}
-        <div class="meta-row">
-          <span class="meta-label">区域</span>
-          <span class="meta-val" title="${escapeHtml(`${instance.region} / ${instance.zone || instance.region}`)}">
-            <span>${escapeHtml(regionLabel(instance.region))} · <span class="mono">${escapeHtml(shortZone(instance.region, instance.zone))}</span></span>
-          </span>
+      <div class="net-panel">
+        <div class="ip-hero ${hasPublicIp ? "is-clickable" : ""}" ${hasPublicIp ? `data-copy="${escapeHtml(instance.publicIp)}" title="点击复制公网 IP"` : ""}>
+          <div class="ip-hero-top">
+            <span class="ip-hero-label">公网 IP</span>
+            <span class="ip-type-pill ${ipBadgeClass}">${escapeHtml(ipLabel(instance.ipType))}</span>
+            ${hasPublicIp ? `<button class="copy-btn mini" type="button" data-copy="${escapeHtml(instance.publicIp)}" title="复制公网 IP" aria-label="复制公网 IP">${COPY_ICON}</button>` : ""}
+          </div>
+          <div class="ip-hero-val mono ${hasPublicIp ? "" : "is-empty"}">${escapeHtml(instance.publicIp || "暂未分配")}</div>
         </div>
-        <div class="meta-row">
-          <span class="meta-label">公网 IP</span>
-          <span class="meta-val mono">
-            <span>${escapeHtml(instance.publicIp || "无公网 IP")}</span>
-            ${instance.publicIp ? `<button class="copy-btn" type="button" data-copy="${escapeHtml(instance.publicIp)}" title="复制公网 IP">${COPY_ICON}</button>` : ""}
-          </span>
-        </div>
-        <div class="meta-row">
+        <div class="ip-secondary">
           <span class="meta-label">内网 IP</span>
           <span class="meta-val mono">
             <span>${escapeHtml(instance.privateIp || "-")}</span>
-            ${instance.privateIp ? `<button class="copy-btn" type="button" data-copy="${escapeHtml(instance.privateIp)}" title="复制内网 IP">${COPY_ICON}</button>` : ""}
+            ${instance.privateIp ? `<button class="copy-btn mini" type="button" data-copy="${escapeHtml(instance.privateIp)}" title="复制内网 IP" aria-label="复制内网 IP">${COPY_ICON}</button>` : ""}
           </span>
         </div>
       </div>
 
       <div class="card-actions">
         ${instance.state === "running"
-          ? `<button class="card-btn" data-action="stop" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">关机</button>`
-          : `<button class="card-btn start" data-action="start" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">开机</button>`}
-        <button class="card-btn" data-action="change-ip" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="更换公网 IP">换 IP</button>
+          ? `<button class="card-btn stop" data-action="stop" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">${POWER_ICON}<span>关机</span></button>`
+          : `<button class="card-btn start" data-action="start" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">${POWER_ICON}<span>开机</span></button>`}
+        <button class="card-btn swap" data-action="change-ip" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="更换公网 IP">${SWAP_IP_ICON}<span>换 IP</span></button>
         <button class="card-btn danger icon-only" data-action="delete" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="删除实例" aria-label="删除实例">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
         </button>
@@ -1049,6 +1052,7 @@ for (const gridId of ["ec2Grid", "lightsailGrid"]) {
     if (!key) return;
     if (event.target.checked) state.selectedKeys.add(key);
     else state.selectedKeys.delete(key);
+    event.target.closest(".instance-card")?.classList.toggle("is-selected", event.target.checked);
     const kind = gridId === "lightsailGrid" ? "lightsail" : "ec2";
     updateStatsAndSelectAll(kind, visibleInstances(kind));
   });
