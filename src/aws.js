@@ -32,13 +32,6 @@ function encodeRfc3986(value) {
   return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-function canonicalQuery(params) {
-  return Object.keys(params)
-    .sort()
-    .map((key) => `${encodeRfc3986(key)}=${encodeRfc3986(params[key])}`)
-    .join("&");
-}
-
 async function signedFetch({ credentials, region, service, host, method, path, query, headers, body }) {
   const { amz, date } = amzDate();
   const payload = body || "";
@@ -568,13 +561,21 @@ async function rotateLightsailStaticIp(credentials, instance) {
   const current = (staticIps.staticIps || []).find((ip) => ip.attachedTo === instance.id || ip.ipAddress === instance.publicIp);
   const newName = `panel-${Date.now()}`;
   const allocated = await lightsail(credentials, instance.region, "AllocateStaticIp", { staticIpName: newName });
-  await waitForLightsailOperation(credentials, instance.region, allocated.operations);
-  const attached = await lightsail(credentials, instance.region, "AttachStaticIp", {
-    staticIpName: newName,
-    instanceName: instance.id,
-  });
-  await waitForLightsailOperation(credentials, instance.region, attached.operations);
-  if (current?.name) {
+  try {
+    await waitForLightsailOperation(credentials, instance.region, allocated.operations);
+    const attached = await lightsail(credentials, instance.region, "AttachStaticIp", {
+      staticIpName: newName,
+      instanceName: instance.id,
+    });
+    await waitForLightsailOperation(credentials, instance.region, attached.operations);
+  } catch (error) {
+    const rollback = await lightsail(credentials, instance.region, "ReleaseStaticIp", { staticIpName: newName }).catch(() => null);
+    if (rollback?.operations) {
+      await waitForLightsailOperation(credentials, instance.region, rollback.operations).catch(() => {});
+    }
+    throw error;
+  }
+  if (current?.name && current.name !== newName) {
     const released = await lightsail(credentials, instance.region, "ReleaseStaticIp", { staticIpName: current.name });
     await waitForLightsailOperation(credentials, instance.region, released.operations);
   }
@@ -591,8 +592,8 @@ async function recycleLightsailPublicIp(credentials, instance) {
   const oldIp = instance.publicIp;
   const tmpName = `panel-tmp-${Date.now()}`;
   const allocated = await lightsail(credentials, instance.region, "AllocateStaticIp", { staticIpName: tmpName });
-  await waitForLightsailOperation(credentials, instance.region, allocated.operations);
   try {
+    await waitForLightsailOperation(credentials, instance.region, allocated.operations);
     const attached = await lightsail(credentials, instance.region, "AttachStaticIp", {
       staticIpName: tmpName,
       instanceName: instance.id,
@@ -741,6 +742,9 @@ function toBase64Utf8(str) {
 
 function buildRootUserData(rootPassword) {
   if (!rootPassword) return "";
+  if (/[\r\n\0]/.test(rootPassword)) {
+    throw new Error("root 密码不能包含换行或空字符");
+  }
   const escaped = rootPassword.replace(/'/g, `'\\''`);
   return [
     "#!/bin/bash",
@@ -810,23 +814,39 @@ export async function getCreateOptions(credentials, kind, region) {
 async function resolveLatestAmi(credentials, region, osId) {
   const preset = EC2_OS_PRESETS.find((item) => item.id === osId);
   if (!preset) throw new Error("不支持的系统镜像预设");
-  const xml = await ec2(credentials, region, "DescribeImages", {
-    "Owner.1": preset.owner,
-    "Filter.1.Name": "name",
-    "Filter.1.Value.1": preset.pattern,
-    "Filter.2.Name": "architecture",
-    "Filter.2.Value.1": "x86_64",
-    "Filter.3.Name": "state",
-    "Filter.3.Value.1": "available",
-  });
-  const images = items(xml, "imagesSet")
-    .map((img) => ({
-      imageId: text(img, "imageId"),
-      creationDate: text(img, "creationDate"),
-      rootDeviceName: text(img, "rootDeviceName") || "/dev/xvda",
-    }))
-    .filter((img) => img.imageId)
-    .sort((a, b) => b.creationDate.localeCompare(a.creationDate));
+  const images = [];
+  let nextToken = "";
+  let pages = 0;
+  do {
+    const params = {
+      "Owner.1": preset.owner,
+      "Filter.1.Name": "name",
+      "Filter.1.Value.1": preset.pattern,
+      "Filter.2.Name": "architecture",
+      "Filter.2.Value.1": "x86_64",
+      "Filter.3.Name": "state",
+      "Filter.3.Value.1": "available",
+      "Filter.4.Name": "virtualization-type",
+      "Filter.4.Value.1": "hvm",
+      "Filter.5.Name": "root-device-type",
+      "Filter.5.Value.1": "ebs",
+    };
+    if (nextToken) params.NextToken = nextToken;
+    const xml = await ec2(credentials, region, "DescribeImages", params);
+    for (const img of items(xml, "imagesSet")) {
+      const imageId = text(img, "imageId");
+      if (imageId) {
+        images.push({
+          imageId,
+          creationDate: text(img, "creationDate"),
+          rootDeviceName: text(img, "rootDeviceName") || "/dev/xvda",
+        });
+      }
+    }
+    nextToken = text(xml, "nextToken");
+    pages += 1;
+  } while (nextToken && pages < 5);
+  images.sort((a, b) => b.creationDate.localeCompare(a.creationDate));
   if (!images.length) throw new Error(`在 ${region} 未找到 ${preset.label} 镜像`);
   return images[0];
 }
@@ -893,11 +913,12 @@ export async function createEc2Instance(credentials, options) {
   const xml = await ec2(credentials, region, "RunInstances", params);
   const instance = items(xml, "instancesSet")[0];
   const instanceId = text(instance, "instanceId");
+  const sgWarn = sgId ? " 注意：安全组 aws-panel-open 默认放行全部端口，建议初始化完成后按需收紧。" : "";
   return {
     id: instanceId,
     name: name || instanceId,
     region,
-    message: `已提交创建 EC2 实例 ${name || instanceId}（${ami.imageId}），约 1 分钟后可用 root 密码登录。`,
+    message: `已提交创建 EC2 实例 ${name || instanceId}（${ami.imageId}），约 1 分钟后可用 root 密码登录。${sgWarn}`,
   };
 }
 

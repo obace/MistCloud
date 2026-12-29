@@ -481,19 +481,22 @@ async function loadAccounts() {
 }
 
 async function loadCachedInstances() {
-  if (!state.accountId) {
+  const reqAccountId = state.accountId;
+  if (!reqAccountId) {
     state.instances = [];
     renderInstances();
     return;
   }
-  const data = await api(`/api/instances/cached?accountId=${encodeURIComponent(state.accountId)}`);
+  const data = await api(`/api/instances/cached?accountId=${encodeURIComponent(reqAccountId)}`);
+  if (state.accountId !== reqAccountId) return;
   state.instances = data.instances || [];
   state.selectedKeys.clear();
   renderInstances();
 }
 
 async function loadRegions(forceRefresh = false) {
-  if (!state.accountId) {
+  const reqAccountId = state.accountId;
+  if (!reqAccountId) {
     setRegionStatus("请先添加并选择一个 AWS 账号，再读取可用区。");
     return;
   }
@@ -503,8 +506,9 @@ async function loadRegions(forceRefresh = false) {
   setRegionStatus(forceRefresh ? "正在向 AWS 读取可用区域…" : "正在加载可用区域…");
   try {
     const data = await api(
-      `/api/regions?accountId=${encodeURIComponent(state.accountId)}${forceRefresh ? "&refresh=1" : ""}`,
+      `/api/regions?accountId=${encodeURIComponent(reqAccountId)}${forceRefresh ? "&refresh=1" : ""}`,
     );
+    if (state.accountId !== reqAccountId) return;
     state.regions = [...new Set(data.ec2Regions || [])].sort();
     state.lightsailRegions = [...new Set(data.lightsailRegions || [])].sort();
     const regions = availableRegions();
@@ -517,7 +521,7 @@ async function loadRegions(forceRefresh = false) {
     const cacheTag = data.cached ? "（来自数据库缓存）" : "";
     setRegionStatus(regions.length ? `已读取 ${regions.length} 个 ${scanKindLabel()} 区域${cacheTag}` : `没有可用的 ${scanKindLabel()} 区域`);
   } catch (error) {
-    setRegionStatus(error.message || "读取可用区失败");
+    if (state.accountId === reqAccountId) setRegionStatus(error.message || "读取可用区失败");
     throw error;
   } finally {
     button.disabled = false;
@@ -525,8 +529,15 @@ async function loadRegions(forceRefresh = false) {
   }
 }
 
+let inventoryRunning = false;
+
 async function refreshInventory(regionsOverride) {
-  if (!state.accountId) {
+  if (inventoryRunning) {
+    showToast("正在同步实例，请等待当前扫描完成");
+    return;
+  }
+  const reqAccountId = state.accountId;
+  if (!reqAccountId) {
     setNotice("请先添加并选择一个 AWS 账号。");
     return;
   }
@@ -538,40 +549,54 @@ async function refreshInventory(regionsOverride) {
     setNotice("请至少勾选一个区域。");
     return;
   }
-  state.scannedRegions[kind] = regions;
-  state.selectedRegions = regions;
-  localStorage.setItem("aws-panel-regions", JSON.stringify(regions));
-  const instances = [];
-  const errors = [];
-  const queue = [...regions];
-  let finished = 0;
-  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
-    while (queue.length) {
-      const region = queue.shift();
-      setNotice(`正在扫描 ${scanKindLabel(kind)} ${regionLabel(region)}（${finished + 1}/${regions.length}）…`);
-      try {
-        const data = await api(
-          `/api/inventory?accountId=${encodeURIComponent(state.accountId)}&regions=${encodeURIComponent(region)}&kind=${encodeURIComponent(kind)}`,
-        );
-        instances.push(...(data.instances || []));
-        errors.push(...(data.errors || []));
-      } catch (error) {
-        errors.push(`${regionLabel(region)}：${error.message}`);
+  inventoryRunning = true;
+  for (const id of ["loadEc2Btn", "loadLightsailBtn", "loadConfirmBtn"]) {
+    const el = $(id);
+    if (el) el.disabled = true;
+  }
+  try {
+    state.scannedRegions[kind] = regions;
+    state.selectedRegions = regions;
+    localStorage.setItem("aws-panel-regions", JSON.stringify(regions));
+    const instances = [];
+    const errors = [];
+    const queue = [...regions];
+    let finished = 0;
+    const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+      while (queue.length) {
+        const region = queue.shift();
+        setNotice(`正在扫描 ${scanKindLabel(kind)} ${regionLabel(region)}（${finished + 1}/${regions.length}）…`);
+        try {
+          const data = await api(
+            `/api/inventory?accountId=${encodeURIComponent(reqAccountId)}&regions=${encodeURIComponent(region)}&kind=${encodeURIComponent(kind)}`,
+          );
+          instances.push(...(data.instances || []));
+          errors.push(...(data.errors || []));
+        } catch (error) {
+          errors.push(`${regionLabel(region)}：${error.message}`);
+        }
+        finished += 1;
       }
-      finished += 1;
+    });
+    await Promise.all(workers);
+    if (state.accountId !== reqAccountId) return;
+    const kept = state.instances.filter((item) =>
+      kind === "lightsail" ? item.kind !== "lightsail" : item.kind === "lightsail",
+    );
+    state.instances = [...kept, ...instances];
+    state.selectedKeys.clear();
+    renderInstances();
+    const count = instances.filter((item) => (kind === "lightsail" ? item.kind === "lightsail" : item.kind !== "lightsail")).length;
+    setNotice(errors.length ? errors.join("； ") : `已扫描 ${regions.length} 个区域，共发现 ${count} 台 ${scanKindLabel(kind)} 实例。`);
+    const audit = await api("/api/audit").catch(() => null);
+    if (audit?.logs) renderAudit(audit.logs);
+  } finally {
+    inventoryRunning = false;
+    for (const id of ["loadEc2Btn", "loadLightsailBtn", "loadConfirmBtn"]) {
+      const el = $(id);
+      if (el) el.disabled = false;
     }
-  });
-  await Promise.all(workers);
-  const kept = state.instances.filter((item) =>
-    kind === "lightsail" ? item.kind !== "lightsail" : item.kind === "lightsail",
-  );
-  state.instances = [...kept, ...instances];
-  state.selectedKeys.clear();
-  renderInstances();
-  const count = instances.filter((item) => (kind === "lightsail" ? item.kind === "lightsail" : item.kind !== "lightsail")).length;
-  setNotice(errors.length ? errors.join("； ") : `已扫描 ${regions.length} 个区域，共发现 ${count} 台 ${scanKindLabel(kind)} 实例。`);
-  const audit = await api("/api/audit");
-  renderAudit(audit.logs);
+  }
 }
 
 async function openLoader() {
@@ -637,6 +662,10 @@ function confirmAction({ title, text, needName = false, danger = false, confirmT
 }
 
 async function runAction(target) {
+  if (bulkRunning) {
+    showToast("正在执行批量操作，请等待当前任务完成");
+    return;
+  }
   const payload = {
     accountId: state.accountId,
     action: target.action,
@@ -644,7 +673,8 @@ async function runAction(target) {
     region: target.region,
     id: target.id,
   };
-  const instance = state.instances.find((item) => item.id === payload.id && item.region === payload.region);
+  const targetKey = instanceKey(payload);
+  const instance = state.instances.find((item) => instanceKey(item) === targetKey);
   if (!instance) {
     setNotice("找不到这台机器，请先重新加载实例。");
     return;
@@ -674,8 +704,12 @@ async function runAction(target) {
     const result = await api("/api/instances/action", { method: "POST", body: JSON.stringify(payload) });
     setNotice(result.message || "操作已提交");
     await loadCachedInstances();
+    const audit = await api("/api/audit").catch(() => null);
+    if (audit?.logs) renderAudit(audit.logs);
   } catch (error) {
     setNotice(error.message);
+    const audit = await api("/api/audit").catch(() => null);
+    if (audit?.logs) renderAudit(audit.logs);
   }
 }
 
@@ -686,7 +720,7 @@ function selectedInstances() {
 let bulkRunning = false;
 
 function setBulkButtonsDisabled(disabled) {
-  document.querySelectorAll("button[data-bulk]").forEach((btn) => {
+  document.querySelectorAll("button[data-bulk], button.card-btn").forEach((btn) => {
     btn.disabled = disabled;
   });
 }
@@ -728,6 +762,7 @@ async function runBulkChangeIp(rows) {
         const target = state.instances.find((item) => instanceKey(item) === instanceKey(instance));
         if (target && res.newIp) target.publicIp = res.newIp;
         renderInstances();
+        setBulkButtonsDisabled(true);
       } catch (error) {
         errors.push(`${instance.name}：${error.message}`);
       }

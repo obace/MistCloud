@@ -17,6 +17,60 @@ import { decryptSecret, encryptSecret, randomId, readSession, signSession, timin
 
 const SESSION_COOKIE = "aws_panel_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_VERSION_KEY = "session_version";
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS_PER_IP = 8;
+const LOGIN_MAX_FAILS_GLOBAL = 30;
+const ALLOWED_ACTIONS = new Set(["start", "stop", "delete", "change-ip"]);
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+function applySecurityHeaders(response, request) {
+  const headers = new Headers(response.headers);
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("x-frame-options", "DENY");
+  headers.set("referrer-policy", "no-referrer");
+  headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  headers.set("content-security-policy", CSP_POLICY);
+  if (new URL(request.url).protocol === "https:") {
+    headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function clientIp(request) {
+  return request.headers.get("cf-connecting-ip") || "unknown";
+}
+
+async function getSessionVersion(env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(SESSION_VERSION_KEY).first();
+  const ver = Number(row?.value || 1);
+  return Number.isInteger(ver) && ver >= 1 ? ver : 1;
+}
+
+async function bumpSessionVersion(env) {
+  const next = (await getSessionVersion(env)) + 1;
+  await env.DB.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  )
+    .bind(SESSION_VERSION_KEY, String(next))
+    .run();
+  return next;
+}
 
 function scanError(service, region, reason) {
   const message = reason?.message || String(reason || "扫描失败");
@@ -70,7 +124,11 @@ function clearCookie(request) {
 }
 
 async function currentSession(request, env) {
-  return readSession(env.SESSION_SECRET, cookieValue(request, SESSION_COOKIE));
+  const payload = await readSession(env.SESSION_SECRET, cookieValue(request, SESSION_COOKIE));
+  if (!payload) return null;
+  const currentVer = await getSessionVersion(env);
+  if (Number(payload.ver || 1) !== currentVer) return null;
+  return payload;
 }
 
 function assertSameOrigin(request) {
@@ -144,17 +202,36 @@ async function handleApi(request, env) {
   const path = url.pathname;
 
   if (path === "/api/login" && request.method === "POST") {
+    const ip = clientIp(request);
+    const since = new Date(Date.now() - LOGIN_WINDOW_MS).toISOString();
+    const [ipFailsRow, globalFailsRow] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'login' AND ok = 0 AND target = ? AND created_at >= ?")
+        .bind(ip, since)
+        .first(),
+      env.DB.prepare("SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'login' AND ok = 0 AND created_at >= ?")
+        .bind(since)
+        .first(),
+    ]);
+    if (Number(ipFailsRow?.cnt || 0) >= LOGIN_MAX_FAILS_PER_IP || Number(globalFailsRow?.cnt || 0) >= LOGIN_MAX_FAILS_GLOBAL) {
+      return json({ error: "登录失败次数过多，请 15 分钟后再试" }, 429);
+    }
     const body = await readJson(request);
     if (!timingSafeEqual(body.password || "", env.ADMIN_PASSWORD)) {
-      await audit(env, { action: "login", detail: "密码错误", ok: false });
+      await audit(env, { action: "login", target: ip, detail: "密码错误", ok: false });
       return json({ error: "密码不正确" }, 401);
     }
-    const token = await signSession(env.SESSION_SECRET, { exp: Date.now() + SESSION_TTL_MS, role: "admin" });
-    await audit(env, { action: "login", detail: "登录成功", ok: true });
+    const ver = await getSessionVersion(env);
+    const token = await signSession(env.SESSION_SECRET, { exp: Date.now() + SESSION_TTL_MS, role: "admin", ver });
+    await audit(env, { action: "login", target: ip, detail: "登录成功", ok: true });
     return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, request) });
   }
 
   if (path === "/api/logout" && request.method === "POST") {
+    const session = await currentSession(request, env).catch(() => null);
+    if (session) {
+      await bumpSessionVersion(env);
+      await audit(env, { action: "logout", target: clientIp(request), detail: "已退出并吊销当前会话", ok: true });
+    }
     return json({ ok: true }, 200, { "set-cookie": clearCookie(request) });
   }
 
@@ -194,6 +271,8 @@ async function handleApi(request, env) {
     const secretAccessKey = String(body.secretAccessKey || "").trim();
     if (!name || !accessKeyId || !secretAccessKey) return json({ error: "请填写账号名称、Access Key 和 Secret Key" }, 400);
     if (name.length > 16) return json({ error: "账号显示名称最多 16 个字符" }, 400);
+    const duplicate = await env.DB.prepare("SELECT id, name FROM accounts WHERE access_key_id = ?").bind(accessKeyId).first();
+    if (duplicate) return json({ error: `该 Access Key 已存在（${duplicate.name}）` }, 409);
     const identity = await getCallerIdentity({ accessKeyId, secretAccessKey });
     const encrypted = await encryptSecret(secretAccessKey, env.ENCRYPTION_KEY);
     const id = randomId();
@@ -209,6 +288,13 @@ async function handleApi(request, env) {
   const accountCredMatch = path.match(/^\/api\/accounts\/([^/]+)\/credentials$/);
   if (accountCredMatch && request.method === "GET") {
     const account = await loadAccount(env, accountCredMatch[1]);
+    await audit(env, {
+      accountId: account.id,
+      action: "account.view_credentials",
+      target: account.name,
+      detail: `查看密钥（${clientIp(request)}）`,
+      ok: true,
+    });
     return json({
       id: account.id,
       name: account.name,
@@ -224,7 +310,8 @@ async function handleApi(request, env) {
     const name = String(body.name || "").trim();
     if (!name) return json({ error: "请填写账号名称" }, 400);
     if (name.length > 16) return json({ error: "账号显示名称最多 16 个字符" }, 400);
-    await env.DB.prepare("UPDATE accounts SET name = ? WHERE id = ?").bind(name, id).run();
+    const updated = await env.DB.prepare("UPDATE accounts SET name = ? WHERE id = ?").bind(name, id).run();
+    if (!updated.meta?.changes) return json({ error: "找不到这个 AWS 账号" }, 404);
     await audit(env, { accountId: id, action: "account.rename", target: name, ok: true });
     return json({ ok: true, name });
   }
@@ -399,6 +486,9 @@ async function handleApi(request, env) {
     if (!rootPassword || rootPassword.length < 6) {
       return json({ error: "请设置至少 6 位的 root 密码" }, 400);
     }
+    if (/[\r\n\0]/.test(rootPassword)) {
+      return json({ error: "root 密码不能包含换行或空字符" }, 400);
+    }
     const account = await loadAccount(env, body.accountId);
     const name = String(body.name || "").trim();
     try {
@@ -469,6 +559,9 @@ async function handleApi(request, env) {
   if (path === "/api/instances/action" && request.method === "POST") {
     const body = await readJson(request);
     const action = String(body.action || "");
+    if (!ALLOWED_ACTIONS.has(action)) {
+      return json({ error: "不支持的操作" }, 400);
+    }
     const account = await loadAccount(env, body.accountId);
     const instance = await findInstance(account.credentials, body.kind, body.region, body.id);
     try {
@@ -480,8 +573,9 @@ async function handleApi(request, env) {
           return json({ error: "删除前请输入实例名称或 ID 进行确认" }, 400);
         }
         result = await deleteInstance(account.credentials, instance);
-      } else if (action === "change-ip") result = await changeInstanceIp(account.credentials, instance);
-      else return json({ error: "不支持的操作" }, 400);
+      } else {
+        result = await changeInstanceIp(account.credentials, instance);
+      }
 
       const now = new Date().toISOString();
       if (action === "delete") {
@@ -503,11 +597,35 @@ async function handleApi(request, env) {
           .bind(now, account.id, instance.kind, instance.region, instance.id)
           .run();
       } else if (action === "change-ip") {
+        const nextIpType =
+          result.method === "carrier-assign" || result.method === "carrier-rotate"
+            ? "carrier"
+            : result.method === "elastic-rotate"
+              ? "elastic"
+              : result.method === "lightsail-static-rotate"
+                ? "static"
+                : instance.ipType;
         if (result.newIp) {
           await env.DB.prepare(
-            "UPDATE instances SET public_ip = ?, updated_at = ? WHERE account_id = ? AND kind = ? AND region = ? AND id = ?",
+            `UPDATE instances
+             SET public_ip = ?,
+                 ip_type = ?,
+                 allocation_id = COALESCE(?, allocation_id),
+                 association_id = COALESCE(?, association_id),
+                 updated_at = ?
+             WHERE account_id = ? AND kind = ? AND region = ? AND id = ?`,
           )
-            .bind(result.newIp, now, account.id, instance.kind, instance.region, instance.id)
+            .bind(
+              result.newIp,
+              nextIpType,
+              result.allocationId ?? null,
+              result.associationId ?? null,
+              now,
+              account.id,
+              instance.kind,
+              instance.region,
+              instance.id,
+            )
             .run();
         } else {
           await env.DB.prepare(
@@ -557,12 +675,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) {
-      return env.ASSETS.fetch(request);
+      const response = await env.ASSETS.fetch(request);
+      return applySecurityHeaders(response, request);
     }
     try {
-      return await handleApi(request, env);
+      const response = await handleApi(request, env);
+      return applySecurityHeaders(response, request);
     } catch (error) {
-      return json({ error: error.message || "服务器错误" }, error.status || 500);
+      return applySecurityHeaders(json({ error: error.message || "服务器错误" }, error.status || 500), request);
     }
   },
 };

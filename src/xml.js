@@ -7,13 +7,26 @@ const decoder = {
 };
 
 function decode(text) {
-  return text.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => decoder[entity] || entity);
+  return text.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (entity) => {
+    if (decoder[entity]) return decoder[entity];
+    if (entity.startsWith("&#x")) {
+      const code = parseInt(entity.slice(3, -1), 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    if (entity.startsWith("&#")) {
+      const code = parseInt(entity.slice(2, -1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    return entity;
+  });
 }
 
 function localName(name) {
   const parts = name.split(":");
   return parts[parts.length - 1];
 }
+
+const MAX_XML_DEPTH = 128;
 
 export function parseXml(input) {
   const xml = String(input || "").replace(/^\uFEFF/, "");
@@ -39,9 +52,11 @@ export function parseXml(input) {
     }
   }
 
-  function parseElement() {
+  function parseElement(depth = 0) {
+    if (depth > MAX_XML_DEPTH) throw new Error("XML 嵌套层级过深");
     skipMisc();
     if (xml[i] !== "<" || xml.startsWith("</", i)) return null;
+    if (xml.startsWith("<![CDATA[", i)) return null;
     i += 1;
     const nameStart = i;
     while (i < xml.length && !/[\s/>]/.test(xml[i])) i += 1;
@@ -50,9 +65,9 @@ export function parseXml(input) {
     const selfClosing = xml[i] === "/";
     if (selfClosing) i += 1;
     if (xml[i] === ">") i += 1;
-    if (selfClosing) return { name, children: {}, text: "" };
+    if (selfClosing) return { name, children: Object.create(null), text: "" };
 
-    const children = {};
+    const children = Object.create(null);
     let text = "";
     while (i < xml.length) {
       if (xml.startsWith("</", i)) {
@@ -60,12 +75,23 @@ export function parseXml(input) {
         i = end === -1 ? xml.length : end + 1;
         break;
       }
+      if (xml.startsWith("<![CDATA[", i)) {
+        const end = xml.indexOf("]]>", i + 9);
+        if (end === -1) {
+          text += xml.slice(i + 9);
+          i = xml.length;
+        } else {
+          text += xml.slice(i + 9, end);
+          i = end + 3;
+        }
+        continue;
+      }
       if (xml.startsWith("<!--", i) || xml.startsWith("<?", i)) {
         skipMisc();
         continue;
       }
       if (xml[i] === "<") {
-        const child = parseElement();
+        const child = parseElement(depth + 1);
         if (!child) break;
         if (children[child.name] === undefined) children[child.name] = child;
         else if (Array.isArray(children[child.name])) children[child.name].push(child);
@@ -80,7 +106,7 @@ export function parseXml(input) {
   }
 
   skipMisc();
-  return parseElement();
+  return parseElement(0);
 }
 
 export function child(node, name) {

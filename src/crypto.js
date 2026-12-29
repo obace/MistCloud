@@ -69,19 +69,23 @@ export async function signSession(secret, payload) {
 }
 
 export async function readSession(secret, token) {
-  if (!token || !token.includes(".")) return null;
-  const [body, sigHex] = token.split(".");
-  if (!body || !sigHex) return null;
-  const key = await hmacKey(secret);
-  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
-  const actual = hexToBytes(sigHex);
-  if (expected.length !== actual.length) return null;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i += 1) diff |= expected[i] ^ actual[i];
-  if (diff !== 0) return null;
+  if (typeof token !== "string" || !token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [body, sigHex] = parts;
+  if (!body || !sigHex || !/^[0-9a-fA-F]+$/.test(sigHex) || sigHex.length % 2 !== 0) return null;
   try {
+    const key = await hmacKey(secret);
+    const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
+    const actual = hexToBytes(sigHex);
+    if (expected.length !== actual.length) return null;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i += 1) diff |= expected[i] ^ actual[i];
+    if (diff !== 0) return null;
     const payload = JSON.parse(new TextDecoder().decode(base64ToBytes(body)));
-    if (!payload?.exp || Date.now() > payload.exp) return null;
+    if (!payload || payload.role !== "admin" || typeof payload.exp !== "number" || Date.now() > payload.exp) {
+      return null;
+    }
     return payload;
   } catch {
     return null;
