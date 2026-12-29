@@ -384,36 +384,112 @@ async function findAddress(credentials, region, predicate) {
   return items(xml, "addressesSet").find(predicate) || null;
 }
 
+async function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function retryAddressNotFound(fn, attempts = 5, delayMs = 800) {
+  let lastError;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      const isNotFound =
+        error?.code === "InvalidAddressID.NotFound" ||
+        /InvalidAddressID\.NotFound/i.test(error?.message || "");
+      if (!isNotFound || i === attempts - 1) throw error;
+      await sleep(delayMs * (i + 1));
+    }
+  }
+  throw lastError;
+}
+
 async function rotateAllocatedAddress(credentials, instance, borderGroup) {
   const oldAllocationId = instance.allocationId;
+  let oldAssociationId = instance.associationId;
   const oldIp = instance.publicIp;
+
+  if (oldAllocationId && !oldAssociationId) {
+    const found = await findAddress(
+      credentials,
+      instance.region,
+      (item) => text(item, "allocationId") === oldAllocationId,
+    ).catch(() => null);
+    if (found) oldAssociationId = text(found, "associationId");
+  }
+
   const allocated = await ec2(credentials, instance.region, "AllocateAddress", {
     Domain: "vpc",
     NetworkBorderGroup: borderGroup,
   });
   const newAllocationId = text(allocated, "allocationId");
   const newIp = text(allocated, "carrierIp") || text(allocated, "publicIp");
+  if (!newAllocationId) {
+    throw new Error("申请新 IP 失败，未返回 AllocationId");
+  }
+
+  let disassociatedOld = false;
+  let associated;
   try {
-    await ec2(credentials, instance.region, "AssociateAddress", {
-      AllocationId: newAllocationId,
-      NetworkInterfaceId: instance.eniId,
-      AllowReassociation: "true",
-    });
+    if (oldAssociationId) {
+      await ec2(credentials, instance.region, "DisassociateAddress", {
+        AssociationId: oldAssociationId,
+      });
+      disassociatedOld = true;
+    }
+    associated = await retryAddressNotFound(() =>
+      ec2(credentials, instance.region, "AssociateAddress", {
+        AllocationId: newAllocationId,
+        NetworkInterfaceId: instance.eniId,
+        AllowReassociation: "true",
+      }),
+    );
   } catch (error) {
-    await ec2(credentials, instance.region, "ReleaseAddress", { AllocationId: newAllocationId }).catch(() => {});
+    if (disassociatedOld && oldAllocationId) {
+      await ec2(credentials, instance.region, "AssociateAddress", {
+        AllocationId: oldAllocationId,
+        NetworkInterfaceId: instance.eniId,
+        AllowReassociation: "true",
+      }).catch(() => {});
+    }
+    await retryAddressNotFound(() =>
+      ec2(credentials, instance.region, "ReleaseAddress", {
+        AllocationId: newAllocationId,
+        NetworkBorderGroup: borderGroup,
+      }),
+    ).catch(() => {});
     throw error;
   }
+
+  let releaseWarning = "";
   if (oldAllocationId && oldAllocationId !== newAllocationId) {
-    await ec2(credentials, instance.region, "ReleaseAddress", { AllocationId: oldAllocationId });
+    try {
+      await retryAddressNotFound(() =>
+        ec2(credentials, instance.region, "ReleaseAddress", {
+          AllocationId: oldAllocationId,
+          NetworkBorderGroup: borderGroup,
+        }),
+      );
+    } catch (error) {
+      const isNotFound =
+        error?.code === "InvalidAddressID.NotFound" ||
+        /InvalidAddressID\.NotFound/i.test(error?.message || "");
+      if (!isNotFound) throw error;
+      releaseWarning = `（旧 IP ${oldAllocationId} 已解绑，释放时返回不存在，请留意 AWS 控制台）`;
+    }
   }
+
   return {
     oldIp,
     newIp,
+    allocationId: newAllocationId,
+    associationId: text(associated, "associationId"),
     method: instance.kind === "wavelength" ? "carrier-rotate" : "elastic-rotate",
     message:
-      instance.kind === "wavelength"
+      (instance.kind === "wavelength"
         ? `已更换 Wavelength Carrier IP：${oldIp || "无"} → ${newIp}`
-        : `已更换弹性 IP：${oldIp || "无"} → ${newIp}`,
+        : `已更换弹性 IP：${oldIp || "无"} → ${newIp}`) + releaseWarning,
   };
 }
 
@@ -549,13 +625,19 @@ export async function changeInstanceIp(credentials, instance) {
   if (instance.kind === "wavelength") {
     if (!instance.eniId) throw new Error("这台 Wavelength 实例没有主网卡，无法绑定 Carrier IP");
     if (instance.allocationId || instance.ipType === "carrier") {
-      if (!instance.allocationId) {
+      if (!instance.allocationId || !instance.associationId) {
         const found = await findAddress(
           credentials,
           instance.region,
           (item) => text(item, "carrierIp") === instance.publicIp || text(item, "instanceId") === instance.id,
         );
-        if (found) instance = { ...instance, allocationId: text(found, "allocationId") };
+        if (found) {
+          instance = {
+            ...instance,
+            allocationId: instance.allocationId || text(found, "allocationId"),
+            associationId: instance.associationId || text(found, "associationId"),
+          };
+        }
       }
       return rotateAllocatedAddress(credentials, instance, instance.networkBorderGroup || instance.zone);
     }
@@ -565,14 +647,32 @@ export async function changeInstanceIp(credentials, instance) {
     });
     const allocationId = text(allocated, "allocationId");
     const newIp = text(allocated, "carrierIp") || text(allocated, "publicIp");
-    await ec2(credentials, instance.region, "AssociateAddress", {
-      AllocationId: allocationId,
-      NetworkInterfaceId: instance.eniId,
-      AllowReassociation: "true",
-    });
+    if (!allocationId) {
+      throw new Error("申请 Carrier IP 失败，未返回 AllocationId");
+    }
+    let associated;
+    try {
+      associated = await retryAddressNotFound(() =>
+        ec2(credentials, instance.region, "AssociateAddress", {
+          AllocationId: allocationId,
+          NetworkInterfaceId: instance.eniId,
+          AllowReassociation: "true",
+        }),
+      );
+    } catch (error) {
+      await retryAddressNotFound(() =>
+        ec2(credentials, instance.region, "ReleaseAddress", {
+          AllocationId: allocationId,
+          NetworkBorderGroup: instance.networkBorderGroup || instance.zone,
+        }),
+      ).catch(() => {});
+      throw error;
+    }
     return {
       oldIp: instance.publicIp,
       newIp,
+      allocationId,
+      associationId: text(associated, "associationId"),
       method: "carrier-assign",
       message: `已为 Wavelength 实例分配并绑定 Carrier IP：${newIp}`,
     };
