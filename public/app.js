@@ -102,7 +102,8 @@ async function copyText(text) {
   }
 }
 
-const COPY_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`;
+const COPY_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`;
+const COPY_IP_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -371,7 +372,7 @@ function instanceCard(instance) {
           <div class="ip-hero-top">
             <span class="ip-hero-label">公网 IP</span>
             <span class="ip-type-pill ${ipBadgeClass}">${escapeHtml(ipLabel(instance.ipType))}</span>
-            ${hasPublicIp ? `<button class="copy-btn mini" type="button" data-copy="${escapeHtml(instance.publicIp)}" title="复制公网 IP" aria-label="复制公网 IP">${COPY_ICON}</button>` : ""}
+            ${hasPublicIp ? `<button class="copy-btn ip-copy-btn" type="button" data-copy="${escapeHtml(instance.publicIp)}" title="复制公网 IP" aria-label="复制公网 IP">${COPY_IP_ICON}</button>` : ""}
           </div>
           <div class="ip-hero-val mono ${hasPublicIp ? "" : "is-empty"}">${escapeHtml(instance.publicIp || "暂未分配")}</div>
         </div>
@@ -379,7 +380,7 @@ function instanceCard(instance) {
           <span class="meta-label">内网 IP</span>
           <span class="meta-val mono">
             <span>${escapeHtml(instance.privateIp || "-")}</span>
-            ${instance.privateIp ? `<button class="copy-btn mini" type="button" data-copy="${escapeHtml(instance.privateIp)}" title="复制内网 IP" aria-label="复制内网 IP">${COPY_ICON}</button>` : ""}
+            ${instance.privateIp ? `<button class="copy-btn ip-copy-btn-sm" type="button" data-copy="${escapeHtml(instance.privateIp)}" title="复制内网 IP" aria-label="复制内网 IP">${COPY_ICON}</button>` : ""}
           </span>
         </div>
       </div>
