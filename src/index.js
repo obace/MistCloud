@@ -16,7 +16,7 @@ import {
 import { decryptSecret, encryptSecret, randomId, readSession, signSession, timingSafeEqual } from "./crypto.js";
 
 const SESSION_COOKIE = "aws_panel_session";
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function scanError(service, region, reason) {
   const message = reason?.message || String(reason || "扫描失败");
