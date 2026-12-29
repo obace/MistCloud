@@ -601,14 +601,25 @@ async function openLoader() {
   }
 }
 
-function confirmAction({ title, text, needName }) {
+const DIALOG_WARN_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`;
+const DIALOG_INFO_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
+
+function confirmAction({ title, text, needName = false, danger = false, confirmText = "确认执行" }) {
+  const dialog = $("confirmDialog");
+  const submitBtn = $("confirmSubmit");
+  dialog.classList.toggle("is-danger", danger);
+  $("confirmIcon").innerHTML = danger ? DIALOG_WARN_ICON : DIALOG_INFO_ICON;
   $("confirmTitle").textContent = title;
   $("confirmText").textContent = text;
   $("confirmField").classList.toggle("hidden", !needName);
   $("confirmInput").value = "";
-  const dialog = $("confirmDialog");
+  submitBtn.textContent = confirmText;
+  submitBtn.className = danger ? "btn btn-danger" : "btn btn-primary";
   dialog.returnValue = "";
   dialog.showModal();
+  if (needName) {
+    setTimeout(() => $("confirmInput").focus(), 40);
+  }
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {
@@ -643,6 +654,8 @@ async function runAction(target) {
       title: "删除机器",
       text: `这会永久删除 ${instance.name}。请输入实例名称或 ID 确认。`,
       needName: true,
+      danger: true,
+      confirmText: "确认删除",
     });
     if (!confirmed.ok) return;
     payload.confirmName = confirmed.confirmName;
@@ -653,6 +666,7 @@ async function runAction(target) {
       title: "更换 IP",
       text: hint.hint,
       needName: false,
+      confirmText: "开始更换",
     });
     if (!confirmed.ok) return;
   }
@@ -685,6 +699,7 @@ async function runBulkChangeIp(rows) {
     title: `批量更换 IP（${rows.length} 台）`,
     text: `将严格按顺序逐台更换以下机器的公网 IP（单线程串行执行，上一台完成后再处理下一台）：\n${preview}`,
     needName: false,
+    confirmText: "开始逐台更换",
   });
   if (!confirmed.ok) return;
 
@@ -939,7 +954,15 @@ $("accountList").addEventListener("click", async (event) => {
       await openLoader();
     }
   }
-  if (deleteId && window.confirm("从面板移除这个账号及其所有缓存的实例与日志？AWS 上的机器不会被删除。")) {
+  if (deleteId) {
+    const acc = state.accounts.find((a) => a.id === deleteId);
+    const confirmed = await confirmAction({
+      title: "移除 AWS 账号",
+      text: `确定从面板移除账号「${acc?.name || deleteId}」及其缓存的实例与日志？\nAWS 上的机器不会被删除。`,
+      danger: true,
+      confirmText: "确认移除",
+    });
+    if (!confirmed.ok) return;
     await api(`/api/accounts/${deleteId}`, { method: "DELETE" });
     if (state.accountId === deleteId) {
       state.accountId = "";
@@ -947,6 +970,7 @@ $("accountList").addEventListener("click", async (event) => {
     }
     state.instances = [];
     await loadAccounts();
+    showToast("账号已移除");
   }
 });
 
@@ -1025,7 +1049,13 @@ $("reloadLogsBtn").addEventListener("click", async () => {
 });
 
 $("clearLogsBtn").addEventListener("click", async () => {
-  if (!window.confirm("确定清空所有操作日志？")) return;
+  const confirmed = await confirmAction({
+    title: "清空操作日志",
+    text: "确定清空所有历史操作日志？此操作无法撤销。",
+    danger: true,
+    confirmText: "确认清空",
+  });
+  if (!confirmed.ok) return;
   await api("/api/audit", { method: "DELETE" });
   renderAudit([]);
   showToast("操作日志已清空");
