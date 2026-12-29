@@ -602,11 +602,21 @@ function confirmAction({ title, text, needName }) {
   $("confirmText").textContent = text;
   $("confirmField").classList.toggle("hidden", !needName);
   $("confirmInput").value = "";
-  $("confirmDialog").showModal();
+  const dialog = $("confirmDialog");
+  dialog.returnValue = "";
+  dialog.showModal();
   return new Promise((resolve) => {
-    $("confirmForm").onsubmit = (event) => {
-      const value = event.submitter?.value || "cancel";
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      dialog.removeEventListener("close", onClose);
       resolve(value === "ok" ? { ok: true, confirmName: $("confirmInput").value.trim() } : { ok: false });
+    };
+    const onClose = () => finish(dialog.returnValue || "cancel");
+    dialog.addEventListener("close", onClose, { once: true });
+    $("confirmForm").onsubmit = (event) => {
+      finish(event.submitter?.value || "cancel");
     };
   });
 }
@@ -655,7 +665,72 @@ function selectedInstances() {
   return state.instances.filter((instance) => state.selectedKeys.has(instanceKey(instance)));
 }
 
+let bulkRunning = false;
+
+function setBulkButtonsDisabled(disabled) {
+  document.querySelectorAll("button[data-bulk]").forEach((btn) => {
+    btn.disabled = disabled;
+  });
+}
+
+async function runBulkChangeIp(rows) {
+  const preview = rows
+    .map((inst, idx) => `${idx + 1}. ${inst.name}（${regionLabel(inst.region)} / ${inst.publicIp || "无公网 IP"}）`)
+    .join("\n");
+  const confirmed = await confirmAction({
+    title: `批量更换 IP（${rows.length} 台）`,
+    text: `将严格按顺序逐台更换以下机器的公网 IP（单线程串行执行，上一台完成后再处理下一台）：\n${preview}`,
+    needName: false,
+  });
+  if (!confirmed.ok) return;
+
+  bulkRunning = true;
+  setBulkButtonsDisabled(true);
+  const results = [];
+  const errors = [];
+  try {
+    for (let i = 0; i < rows.length; i += 1) {
+      const instance = rows[i];
+      setNotice(`正在逐台更换 IP（${i + 1}/${rows.length}）：${instance.name}（${regionLabel(instance.region)}）…`);
+      try {
+        const res = await api("/api/instances/action", {
+          method: "POST",
+          body: JSON.stringify({
+            accountId: state.accountId,
+            action: "change-ip",
+            kind: instance.kind,
+            region: instance.region,
+            id: instance.id,
+          }),
+        });
+        const oldIp = res.oldIp || instance.publicIp || "无";
+        const newIp = res.newIp || "待刷新";
+        results.push(`${instance.name}：${oldIp} → ${newIp}`);
+        const target = state.instances.find((item) => instanceKey(item) === instanceKey(instance));
+        if (target && res.newIp) target.publicIp = res.newIp;
+        renderInstances();
+      } catch (error) {
+        errors.push(`${instance.name}：${error.message}`);
+      }
+    }
+    await loadCachedInstances().catch(() => {});
+    const summary = [`批量更换 IP 完成：成功 ${results.length}/${rows.length} 台`];
+    if (results.length) summary.push(...results.map((line) => `✓ ${line}`));
+    if (errors.length) summary.push(...errors.map((line) => `✗ ${line}`));
+    setNotice(summary.join("\n"));
+    const audit = await api("/api/audit").catch(() => null);
+    if (audit?.logs) renderAudit(audit.logs);
+  } finally {
+    bulkRunning = false;
+    setBulkButtonsDisabled(false);
+  }
+}
+
 async function runBulk(action) {
+  if (bulkRunning) {
+    showToast("正在执行批量操作，请等待当前任务完成");
+    return;
+  }
   const rows = selectedInstances().filter((instance) =>
     state.view === "lightsail" ? instance.kind === "lightsail" : instance.kind !== "lightsail",
   );
@@ -663,34 +738,49 @@ async function runBulk(action) {
     setNotice("请先勾选要操作的实例。");
     return;
   }
-  if ((action === "delete" || action === "change-ip") && rows.length !== 1) {
-    setNotice(action === "delete" ? "删除一次只处理一台机器。" : "更换 IP 一次只处理一台机器。");
+  if (action === "delete" && rows.length !== 1) {
+    setNotice("删除一次只处理一台机器。");
     return;
   }
-  if (action === "delete" || action === "change-ip") {
+  if (action === "delete") {
     await runAction({ action, ...rows[0] });
     return;
   }
-  setNotice(`正在${action === "start" ? "开机" : "关机"} ${rows.length} 台机器…`);
-  const errors = [];
-  for (const instance of rows) {
-    try {
-      await api("/api/instances/action", {
-        method: "POST",
-        body: JSON.stringify({
-          accountId: state.accountId,
-          action,
-          kind: instance.kind,
-          region: instance.region,
-          id: instance.id,
-        }),
-      });
-    } catch (error) {
-      errors.push(`${instance.name}：${error.message}`);
+  if (action === "change-ip") {
+    if (rows.length === 1) {
+      await runAction({ action, ...rows[0] });
+    } else {
+      await runBulkChangeIp(rows);
     }
+    return;
   }
-  await loadCachedInstances();
-  if (errors.length) setNotice(errors.join("； "));
+  bulkRunning = true;
+  setBulkButtonsDisabled(true);
+  try {
+    setNotice(`正在${action === "start" ? "开机" : "关机"} ${rows.length} 台机器…`);
+    const errors = [];
+    for (const instance of rows) {
+      try {
+        await api("/api/instances/action", {
+          method: "POST",
+          body: JSON.stringify({
+            accountId: state.accountId,
+            action,
+            kind: instance.kind,
+            region: instance.region,
+            id: instance.id,
+          }),
+        });
+      } catch (error) {
+        errors.push(`${instance.name}：${error.message}`);
+      }
+    }
+    await loadCachedInstances();
+    if (errors.length) setNotice(errors.join("； "));
+  } finally {
+    bulkRunning = false;
+    setBulkButtonsDisabled(false);
+  }
 }
 
 async function boot() {
