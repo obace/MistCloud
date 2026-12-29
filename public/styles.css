@@ -405,7 +405,7 @@ select option { background: #ffffff; color: #1f2937; }
   color: var(--text);
 }
 .brand img { width: 30px; height: 30px; border-radius: var(--radius-sm); display: block; }
-.brand strong { font-size: 15px; font-weight: 650; letter-spacing: -0.02em; }
+.brand strong { font-size: 15px; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; }
 .brand-text { display: flex; align-items: center; gap: 6px; }
 .brand-text span {
   font-size: 11px;

@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="./public/logo.png" alt="MistCloud Logo" width="84" height="84" />
-  <h1>MistCloud</h1>
+  <img src="./public/logo.png" alt="AWS MistCloud Logo" width="84" height="84" />
+  <h1>AWS MistCloud</h1>
   <p>部署在 Cloudflare Workers + D1 上的轻量级 AWS 多账号实例调度控制台</p>
 
   [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/obace/MistCloud)
