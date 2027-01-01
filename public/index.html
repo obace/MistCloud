@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=5" />
   </head>
   <body>
     <div class="bg-canvas" aria-hidden="true">
@@ -88,44 +88,43 @@
     <div id="appView" class="app-shell hidden">
       <header class="topbar">
         <div class="topbar-inner">
-          <div class="topbar-left">
-            <button id="homeBtn" class="brand" type="button">
-              <img src="/logo.png" alt="AWS MistCloud" />
-              <div class="brand-text">
-                <strong>AWS MistCloud</strong>
-              </div>
+          <button id="homeBtn" class="brand" type="button">
+            <img src="/logo.png" alt="AWS MistCloud" />
+            <div class="brand-text">
+              <strong>AWS MistCloud</strong>
+            </div>
+          </button>
+
+          <nav class="nav-tabs" aria-label="主导航">
+            <button class="nav-tab active" data-nav="accounts" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>账号</span>
             </button>
-            <nav class="nav-tabs" aria-label="主导航">
-              <button class="nav-tab active" data-nav="accounts" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                <span>账号</span>
-              </button>
-              <button class="nav-tab" data-nav="ec2" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                <span>EC2</span>
-              </button>
-              <button class="nav-tab" data-nav="lightsail" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                <span>Lightsail</span>
-              </button>
-              <button class="nav-tab" data-nav="logs" id="openLogsBtn" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
-                <span>日志</span>
-              </button>
-            </nav>
-          </div>
+            <button class="nav-tab" data-nav="ec2" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+              <span>EC2</span>
+            </button>
+            <button class="nav-tab" data-nav="lightsail" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <span>Lightsail</span>
+            </button>
+            <button class="nav-tab" data-nav="logs" id="openLogsBtn" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
+              <span>日志</span>
+            </button>
+          </nav>
 
           <div class="topbar-right">
-            <div id="activeAccountPill" class="account-pill hidden" title="快速切换当前账号">
+            <div id="activeAccountPill" class="account-pill hidden" title="切换当前账号">
               <span class="dot"></span>
               <select id="activeAccountSelect" aria-label="切换当前账号"></select>
             </div>
             <button id="themeToggleBtn" class="icon-tool" type="button" title="切换深浅主题" aria-label="切换深浅主题">
-              <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-              <svg id="themeIconMoon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+              <svg id="themeIconMoon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
             </button>
             <button id="logoutBtn" class="icon-tool" type="button" title="退出登录" aria-label="退出登录">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
             </button>
           </div>
         </div>
@@ -137,18 +136,19 @@
           <div class="view-header">
             <div>
               <h1>AWS 账号</h1>
-              <p class="subtitle">管理 IAM 密钥，点击卡片即可进入对应实例列表</p>
+              <p class="subtitle">点击配额值刷新配额，点击实例方块进入管理</p>
             </div>
             <div class="view-actions">
               <div class="search-box">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input id="accountSearch" class="search" placeholder="搜索账号" />
               </div>
-              <button id="reloadAccountsBtn" class="icon-tool" type="button" title="刷新账号列表" aria-label="刷新账号列表">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+              <button id="refreshQuotasBtn" class="btn btn-ghost" type="button" title="查询全部账号的 vCPU 配额">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                <span>查询配额</span>
               </button>
               <button id="toggleAccountForm" class="btn btn-primary" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
                 <span>添加账号</span>
               </button>
             </div>
@@ -190,16 +190,18 @@
                 <h1>EC2 实例</h1>
                 <span id="ec2Stats" class="stats-pills"></span>
               </div>
-              <p class="subtitle">默认读取数据库缓存，点击「同步」向 AWS 拉取最新状态</p>
             </div>
             <div class="view-actions">
+              <button id="ec2AddressesBtn" class="btn btn-ghost" type="button" title="查看与释放弹性 IP / Carrier IP">
+                <span>IP 管理</span>
+              </button>
               <button id="createEc2Btn" class="btn btn-ghost" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
                 <span>新建</span>
               </button>
               <button id="loadEc2Btn" class="btn btn-primary" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-                <span>同步实例</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>同步</span>
               </button>
             </div>
           </div>
@@ -215,19 +217,23 @@
                 <button class="filter-pill" data-state-filter="running" type="button">运行中</button>
                 <button class="filter-pill" data-state-filter="stopped" type="button">已停止</button>
               </div>
-              <div id="ec2BulkBar" class="bulk-group hidden">
-                <span class="bulk-divider"></span>
-                <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
-                <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
-                <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
-                <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
-              </div>
             </div>
             <div class="toolbar-right">
               <div class="search-box">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input id="ec2Search" class="search" placeholder="搜索名称、ID、IP 或区域" />
               </div>
+            </div>
+          </div>
+
+          <div id="ec2BulkBar" class="bulk-bar hidden">
+            <span id="ec2BulkCount" class="bulk-count">已选 0 台</span>
+            <div class="bulk-actions">
+              <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="reboot" type="button">重启</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
+              <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
             </div>
           </div>
 
@@ -243,16 +249,18 @@
                 <h1>Lightsail 实例</h1>
                 <span id="lightsailStats" class="stats-pills"></span>
               </div>
-              <p class="subtitle">默认读取数据库缓存，点击「同步」向 AWS 拉取最新状态</p>
             </div>
             <div class="view-actions">
+              <button id="lightsailAddressesBtn" class="btn btn-ghost" type="button" title="查看与释放 Lightsail 静态 IP">
+                <span>IP 管理</span>
+              </button>
               <button id="createLightsailBtn" class="btn btn-ghost" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
                 <span>新建</span>
               </button>
               <button id="loadLightsailBtn" class="btn btn-primary" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-                <span>同步实例</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>同步</span>
               </button>
             </div>
           </div>
@@ -268,19 +276,23 @@
                 <button class="filter-pill" data-state-filter="running" type="button">运行中</button>
                 <button class="filter-pill" data-state-filter="stopped" type="button">已停止</button>
               </div>
-              <div id="lightsailBulkBar" class="bulk-group hidden">
-                <span class="bulk-divider"></span>
-                <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
-                <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
-                <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
-                <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
-              </div>
             </div>
             <div class="toolbar-right">
               <div class="search-box">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input id="lightsailSearch" class="search" placeholder="搜索名称、ID、IP 或区域" />
               </div>
+            </div>
+          </div>
+
+          <div id="lightsailBulkBar" class="bulk-bar hidden">
+            <span id="lightsailBulkCount" class="bulk-count">已选 0 台</span>
+            <div class="bulk-actions">
+              <button class="btn btn-ghost btn-xs" data-bulk="start" type="button">开机</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="stop" type="button">关机</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="reboot" type="button">重启</button>
+              <button class="btn btn-ghost btn-xs" data-bulk="change-ip" type="button">换 IP</button>
+              <button class="btn btn-danger-ghost btn-xs" data-bulk="delete" type="button">删除</button>
             </div>
           </div>
 
@@ -396,10 +408,13 @@
             <span class="field-label">系统盘大小 (GB)</span>
             <input id="createEc2DiskInput" type="number" min="8" max="2000" value="10" />
           </label>
-          <div class="field">
-            <span class="field-label">网络与安全组</span>
-            <div class="helper-box">自动创建/复用全放行安全组 <span class="mono">aws-panel-open</span></div>
-          </div>
+          <label class="field">
+            <span class="field-label">安全组策略</span>
+            <select id="createEc2SgSelect">
+              <option value="open">全放行 (aws-panel-open)</option>
+              <option value="ssh">仅 SSH 22 + ICMP (aws-panel-ssh)</option>
+            </select>
+          </label>
         </div>
 
         <div id="createLightsailFields" class="create-grid hidden">
@@ -411,6 +426,7 @@
             <span class="field-label">套餐规格</span>
             <select id="createLsBundleSelect"></select>
           </label>
+          <div id="createLsBundleHint" class="helper-box hidden" style="grid-column: 1 / -1;"></div>
         </div>
 
         <label class="field" style="margin-top: 12px;">
@@ -437,8 +453,8 @@
       <form method="dialog" id="editAccountForm">
         <div class="dialog-head">
           <div>
-            <h3>账号详情与编辑</h3>
-            <p class="dialog-sub">可修改备注名称；AK 与 CK 为只读明文，仅支持复制</p>
+            <h3>账号编辑与定时配额</h3>
+            <p class="dialog-sub">修改备注名、设置 vCPU 配额定时查询；AK 与 CK 为只读</p>
           </div>
           <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
         </div>
@@ -448,31 +464,69 @@
           <input id="editAccountName" maxlength="16" required />
         </label>
 
-        <label class="field" style="margin-bottom: 12px;">
-          <span class="field-label">Access Key ID (AK)</span>
-          <div class="input-wrap">
-            <input id="editAccountAk" class="mono readonly-input" type="text" readonly />
-            <button type="button" id="copyEditAkBtn" class="input-action" title="复制 AK" aria-label="复制 AK">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-            </button>
+        <div class="cred-grid">
+          <div class="cred-head-row">
+            <span class="field-label">IAM 密钥（默认隐藏以保护安全）</span>
+            <button type="button" id="revealCredsBtn" class="link-btn">显示密钥</button>
           </div>
-        </label>
+          <label class="field">
+            <span class="field-label">Access Key ID (AK)</span>
+            <div class="input-wrap">
+              <input id="editAccountAk" class="mono readonly-input" type="text" readonly placeholder="点击上方「显示密钥」查看" />
+              <button type="button" id="copyEditAkBtn" class="input-action" title="复制 AK" aria-label="复制 AK">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              </button>
+            </div>
+          </label>
 
-        <label class="field">
-          <span class="field-label">Secret Access Key (CK)</span>
-          <div class="input-wrap">
-            <input id="editAccountCk" class="mono readonly-input" type="text" readonly />
-            <button type="button" id="copyEditCkBtn" class="input-action" title="复制 CK" aria-label="复制 CK">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-            </button>
+          <label class="field">
+            <span class="field-label">Secret Access Key (CK)</span>
+            <div class="input-wrap">
+              <input id="editAccountCk" class="mono readonly-input" type="text" readonly placeholder="••••••••••••" />
+              <button type="button" id="copyEditCkBtn" class="input-action" title="复制 CK" aria-label="复制 CK">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              </button>
+            </div>
+          </label>
+        </div>
+
+        <div class="quota-settings-box">
+          <div class="quota-settings-head">
+            <div class="quota-settings-title">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span>vCPU 配额定时查询</span>
+            </div>
+            <label class="switch-label">
+              <input type="checkbox" id="editQuotaAuto" checked />
+              <span>启用自动查询</span>
+            </label>
           </div>
-        </label>
+          <div class="create-grid" style="margin-top: 10px;">
+            <label class="field">
+              <span class="field-label">查询间隔</span>
+              <select id="editQuotaInterval">
+                <option value="1">每 1 小时</option>
+                <option value="6" selected>每 6 小时</option>
+                <option value="12">每 12 小时</option>
+                <option value="24">每 24 小时</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">查询区域（默认弗吉尼亚）</span>
+              <select id="editQuotaRegion"></select>
+            </label>
+          </div>
+          <div class="quota-settings-foot">
+            <span id="editQuotaMeta" class="dialog-sub">当前配额：--</span>
+            <button type="button" id="editQuotaCheckBtn" class="btn btn-ghost btn-xs">立即查询</button>
+          </div>
+        </div>
 
-        <p id="editAccountStatus" class="dialog-sub" style="margin-top: 8px;"></p>
+        <p id="editAccountStatus" class="dialog-sub" style="margin-top: 10px;"></p>
 
         <div class="dialog-actions">
           <button value="cancel" class="btn btn-ghost">取消</button>
-          <button id="editAccountSaveBtn" value="ok" class="btn btn-primary" type="submit">保存备注</button>
+          <button id="editAccountSaveBtn" value="ok" class="btn btn-primary" type="submit">保存设置</button>
         </div>
       </form>
     </dialog>
@@ -499,7 +553,55 @@
       </form>
     </dialog>
 
+    <!-- Addresses (Orphan IP) Dialog -->
+    <dialog id="addressesDialog">
+      <form method="dialog" id="addressesForm">
+        <div class="dialog-head">
+          <div>
+            <h3 id="addressesDialogTitle">IP 管理</h3>
+            <p class="dialog-sub">检查未绑定的弹性 IP / Carrier IP / 静态 IP，及时释放避免持续计费</p>
+          </div>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+        <div class="addr-toolbar">
+          <select id="addressesRegionSelect" aria-label="选择区域"></select>
+          <button type="button" id="reloadAddressesBtn" class="btn btn-ghost btn-xs">刷新列表</button>
+        </div>
+        <p id="addressesStatus" class="dialog-sub" style="margin-top: 8px;"></p>
+        <div id="addressesList" class="addr-list"></div>
+        <div class="dialog-actions">
+          <button value="cancel" class="btn btn-primary">关闭</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Create Result Dialog -->
+    <dialog id="createResultDialog">
+      <form method="dialog">
+        <div class="dialog-head">
+          <div>
+            <h3>实例已提交创建</h3>
+            <p class="dialog-sub">请立即保存以下 root 登录密码，关闭后无法再次查看</p>
+          </div>
+          <button value="cancel" class="icon-btn" type="submit" aria-label="关闭">×</button>
+        </div>
+        <div id="createResultMeta" class="helper-box" style="margin-bottom: 12px;"></div>
+        <label class="field">
+          <span class="field-label">root 密码</span>
+          <div class="input-wrap">
+            <input id="createResultPwd" class="mono readonly-input" type="text" readonly />
+            <button type="button" id="copyCreateResultPwdBtn" class="input-action" title="复制密码" aria-label="复制密码">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+          </div>
+        </label>
+        <div class="dialog-actions">
+          <button value="ok" class="btn btn-primary">我已保存</button>
+        </div>
+      </form>
+    </dialog>
+
     <div id="toast" class="toast hidden"></div>
-    <script src="/app.js"></script>
+    <script src="/app.js?v=5"></script>
   </body>
 </html>

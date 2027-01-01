@@ -54,19 +54,108 @@ const state = {
   accountId: "",
   regions: [],
   lightsailRegions: [],
-  selectedRegions: (() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("aws-panel-regions") || "[]");
-      return Array.isArray(saved) ? saved : [];
-    } catch {
-      return [];
-    }
-  })(),
+  selectedRegions: [],
   instances: [],
   scannedRegions: { ec2: [], lightsail: [] },
   selectedKeys: new Set(),
+  busyKeys: new Set(),
   stateFilter: { ec2: "all", lightsail: "all" },
 };
+
+function loadAccountSelectedRegions(accountId) {
+  if (!accountId) return [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(`aws-panel-regions:${accountId}`) || localStorage.getItem("aws-panel-regions") || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAccountSelectedRegions(accountId, regions) {
+  if (!accountId) return;
+  try {
+    localStorage.setItem(`aws-panel-regions:${accountId}`, JSON.stringify(regions || []));
+  } catch {}
+}
+
+function isTransitionalState(value) {
+  return ["pending", "stopping", "shutting-down", "shutting_down", "rebooting"].includes(String(value || "").toLowerCase());
+}
+
+const TRANSITION_POLL_MS = 4000;
+const TRANSITION_POLL_MAX = 25;
+let pollTimer = null;
+let pollAttempts = 0;
+let pollRunning = false;
+
+function stopTransitionPoll() {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  pollAttempts = 0;
+}
+
+function applyRefreshedInstances(refreshed, removed) {
+  if (Array.isArray(removed) && removed.length) {
+    const removedSet = new Set(removed.map((r) => instanceKey(r)));
+    state.instances = state.instances.filter((item) => !removedSet.has(instanceKey(item)));
+    removedSet.forEach((k) => state.selectedKeys.delete(k));
+  }
+  if (Array.isArray(refreshed) && refreshed.length) {
+    const map = new Map(state.instances.map((item) => [instanceKey(item), item]));
+    for (const inst of refreshed) {
+      map.set(instanceKey(inst), inst);
+    }
+    state.instances = [...map.values()];
+  }
+}
+
+function scheduleTransitionPoll(resetAttempts = false) {
+  if (resetAttempts) pollAttempts = 0;
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = null;
+  if (document.hidden) return;
+  if (!state.accountId || (state.view !== "ec2" && state.view !== "lightsail")) return;
+  const targets = state.instances.filter((inst) => {
+    const matchKind = state.view === "lightsail" ? inst.kind === "lightsail" : inst.kind !== "lightsail";
+    return matchKind && isTransitionalState(inst.state);
+  });
+  if (!targets.length || pollAttempts >= TRANSITION_POLL_MAX) return;
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    if (pollRunning || document.hidden || !state.accountId) return;
+    pollRunning = true;
+    pollAttempts += 1;
+    const reqAccountId = state.accountId;
+    try {
+      const data = await api("/api/instances/refresh", {
+        method: "POST",
+        body: JSON.stringify({
+          accountId: reqAccountId,
+          items: targets.slice(0, 15).map((t) => ({ kind: t.kind, region: t.region, id: t.id })),
+        }),
+      });
+      if (state.accountId !== reqAccountId) return;
+      applyRefreshedInstances(data.instances, data.removed);
+      renderInstances();
+    } catch {
+      // ignore transient polling errors
+    } finally {
+      pollRunning = false;
+      scheduleTransitionPoll(false);
+    }
+  }, TRANSITION_POLL_MS);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) scheduleTransitionPoll(false);
+  else if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+});
 
 const $ = (id) => document.getElementById(id);
 let toastTimer = null;
@@ -131,6 +220,8 @@ function stateLabel(value) {
     stopped: "已停止",
     pending: "启动中",
     stopping: "关机中",
+    rebooting: "重启中",
+    "shutting-down": "终止中",
     shutting_down: "终止中",
     terminated: "已终止",
   }[value] || value || "未知";
@@ -156,6 +247,8 @@ function ipLabel(type) {
 
 const POWER_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>`;
 const SWAP_IP_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
+const REFRESH_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
+const REBOOT_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/></svg>`;
 const GLOBE_ICON = `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`;
 
 function regionLabel(region) {
@@ -185,7 +278,8 @@ function currentAccount() {
 function updateActiveAccountPill() {
   const pill = $("activeAccountPill");
   const select = $("activeAccountSelect");
-  if (!state.accounts.length) {
+  const showOnView = state.view === "ec2" || state.view === "lightsail";
+  if (!state.accounts.length || !showOnView) {
     pill.classList.add("hidden");
     return;
   }
@@ -236,8 +330,53 @@ function showView(view, updateHash = true) {
   if (updateHash && location.hash !== `#${next}`) {
     history.replaceState(null, "", `#${next}`);
   }
-  if (next === "ec2" || next === "lightsail") renderInstances();
+  updateActiveAccountPill();
+  if (next === "ec2" || next === "lightsail") {
+    renderInstances();
+    scheduleTransitionPoll(true);
+  } else {
+    stopTransitionPoll();
+  }
   if (next === "accounts") renderAccounts();
+}
+
+const CLOCK_ICON = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+
+function formatVcpuQuota(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  const num = Number(value);
+  return `${Number.isInteger(num) ? num : Number(num.toFixed(1))}v`;
+}
+
+function renderQuotaRegionOptions(selectedRegion) {
+  const target = selectedRegion || "us-east-1";
+  const allKeys = Object.keys(REGION_NAMES).filter((code) => !code.startsWith("cn-") && !code.startsWith("us-gov-"));
+  const ordered = [
+    ...COMMON_REGIONS.filter((code) => allKeys.includes(code)),
+    ...allKeys.filter((code) => !COMMON_REGIONS.includes(code)),
+  ];
+  if (!ordered.includes(target)) ordered.unshift(target);
+  return ordered
+    .map((code) => `<option value="${escapeHtml(code)}" ${code === target ? "selected" : ""}>${escapeHtml(regionLabel(code))} (${escapeHtml(code)})</option>`)
+    .join("");
+}
+
+function renderEditQuotaMeta(account) {
+  const el = $("editQuotaMeta");
+  if (!el || !account) return;
+  const qVal = formatVcpuQuota(account.vcpuQuota);
+  const reg = account.vcpuRegion || "us-east-1";
+  const checkedText = account.vcpuCheckedAt ? account.vcpuCheckedAt.slice(0, 16).replace("T", " ") + " UTC" : "尚未查询";
+  if (account.vcpuError && !qVal) {
+    el.textContent = `上次错误：${account.vcpuError} · ${checkedText}`;
+  } else {
+    el.textContent = `当前：${qVal || "--v"}（${regionLabel(reg)}）· 更新：${checkedText}${account.vcpuError ? ` · 错误：${account.vcpuError}` : ""}`;
+  }
+}
+
+function syncEditQuotaInputsState() {
+  const enabled = Boolean($("editQuotaAuto")?.checked);
+  if ($("editQuotaInterval")) $("editQuotaInterval").disabled = !enabled;
 }
 
 function renderAccounts() {
@@ -252,27 +391,38 @@ function renderAccounts() {
         const isActive = account.id === state.accountId;
         const ec2Count = account.ec2Count || 0;
         const lsCount = account.lightsailCount || 0;
+        const quotaVal = formatVcpuQuota(account.vcpuQuota);
+        const quotaRegion = account.vcpuRegion || "us-east-1";
+        const quotaRegionText = `${regionLabel(quotaRegion)} (${quotaRegion})`;
+        const checkedAtText = account.vcpuCheckedAt ? account.vcpuCheckedAt.slice(0, 16).replace("T", " ") + " UTC" : "";
+        const autoOn = account.vcpuAuto !== false;
+        const intervalH = Number(account.vcpuIntervalHours || 6);
+        let quotaClass = "";
+        let quotaText = quotaVal || "--v";
+        if (quotaVal) {
+          const n = Number(account.vcpuQuota);
+          quotaClass = n >= 32 ? "green" : n >= 8 ? "blue" : n > 0 ? "amber" : "red";
+        } else if (account.vcpuError) {
+          quotaClass = "red";
+          quotaText = "异常";
+        }
+        const quotaTitleParts = [`${quotaRegionText} EC2 Standard vCPU 配额`];
+        if (quotaVal) quotaTitleParts.push(quotaVal);
+        if (checkedAtText) quotaTitleParts.push(`更新于 ${checkedAtText}`);
+        if (account.vcpuError) quotaTitleParts.push(`错误：${account.vcpuError}`);
+        quotaTitleParts.push("点击立即刷新");
+        const schedText = autoOn
+          ? `每 ${intervalH}h · ${regionLabel(quotaRegion)}`
+          : `定时已关 · ${regionLabel(quotaRegion)}`;
         return `
       <article class="account-card ${isActive ? "active" : ""}">
         <div class="account-card-head">
           <div class="account-title-wrap">
-            <div class="account-title-row">
-              <span class="account-index mono">#${String(index + 1).padStart(2, "0")}</span>
-              <strong class="account-name">${escapeHtml(account.name)}</strong>
-              ${isActive ? `<span class="status-badge blue"><span class="s-dot"></span><span>当前</span></span>` : ""}
-            </div>
-            <div class="account-sub-row">
-              <span class="account-date">添加于 ${escapeHtml((account.createdAt || "").slice(0, 10) || "-")}</span>
-            </div>
+            <span class="account-index mono">#${String(index + 1).padStart(2, "0")}</span>
+            <strong class="account-name" title="${escapeHtml(account.name)}">${escapeHtml(account.name)}</strong>
+            ${isActive ? `<span class="active-dot" title="当前选中账号"></span>` : ""}
           </div>
-          <div class="account-head-right">
-            <button class="copy-btn" type="button" data-edit-account="${escapeHtml(account.id)}" title="编辑备注 / 查看 AK CK" aria-label="编辑账号">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
-            </button>
-            <button class="copy-btn account-del-btn" type="button" data-delete-account="${escapeHtml(account.id)}" title="移除账号" aria-label="移除账号">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-            </button>
-          </div>
+          <button class="quota-badge mono ${quotaClass}" type="button" data-refresh-quota="${escapeHtml(account.id)}" title="${escapeHtml(quotaTitleParts.join(" · "))}" aria-label="刷新 vCPU 配额">${escapeHtml(quotaText)}</button>
         </div>
 
         <div class="account-tiles">
@@ -290,6 +440,22 @@ function renderAccounts() {
             </div>
             <div class="tile-val mono">${lsCount}</div>
           </button>
+        </div>
+
+        <div class="account-card-foot">
+          <div class="account-sched-info ${autoOn ? "" : "is-off"}" title="定时配额查询状态">
+            <span class="sched-dot"></span>
+            <span>${escapeHtml(schedText)}</span>
+          </div>
+          <div class="account-foot-actions">
+            <button class="account-edit-btn" type="button" data-edit-account="${escapeHtml(account.id)}" title="编辑账号与定时配额" aria-label="编辑账号">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+              <span>编辑</span>
+            </button>
+            <button class="copy-btn account-del-btn" type="button" data-delete-account="${escapeHtml(account.id)}" title="移除账号" aria-label="移除账号">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            </button>
+          </div>
         </div>
       </article>`;
       },
@@ -386,13 +552,31 @@ function instanceCard(instance) {
       </div>
 
       <div class="card-actions">
-        ${instance.state === "running"
-          ? `<button class="card-btn stop" data-action="stop" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">${POWER_ICON}<span>关机</span></button>`
-          : `<button class="card-btn start" data-action="start" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}">${POWER_ICON}<span>开机</span></button>`}
-        <button class="card-btn swap" data-action="change-ip" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="更换公网 IP">${SWAP_IP_ICON}<span>换 IP</span></button>
-        <button class="card-btn danger icon-only" data-action="delete" data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}" title="删除实例" aria-label="删除实例">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-        </button>
+        ${(() => {
+          const busy = state.busyKeys.has(key);
+          const trans = isTransitionalState(instance.state);
+          const term = instance.state === "terminated";
+          const dis = busy || trans || term ? "disabled" : "";
+          const da = `data-id="${escapeHtml(instance.id)}" data-kind="${escapeHtml(instance.kind)}" data-region="${escapeHtml(instance.region)}"`;
+          const refreshBtn = `<button class="card-btn icon-only" data-refresh-instance="1" ${da} ${busy ? "disabled" : ""} title="刷新状态与 IP" aria-label="刷新状态"><span class="${busy ? "spin" : ""}" style="display:inline-flex">${REFRESH_ICON}</span></button>`;
+          if (term) {
+            return `<div class="card-actions-main"><button class="card-btn" disabled><span>已终止</span></button></div><div class="card-actions-tools">${refreshBtn}</div>`;
+          }
+          if (trans) {
+            return `<div class="card-actions-main"><button class="card-btn" disabled><span class="spin" style="display:inline-flex">${REFRESH_ICON}</span><span>${escapeHtml(stateLabel(instance.state))}…</span></button></div><div class="card-actions-tools">${refreshBtn}</div>`;
+          }
+          const powerBtn = instance.state === "running"
+            ? `<button class="card-btn stop" data-action="stop" ${da} ${dis}>${POWER_ICON}<span>关机</span></button>`
+            : `<button class="card-btn start" data-action="start" ${da} ${dis}>${POWER_ICON}<span>开机</span></button>`;
+          const swapBtn = `<button class="card-btn swap" data-action="change-ip" ${da} ${dis} title="更换公网 IP">${SWAP_IP_ICON}<span>换 IP</span></button>`;
+          const rebootBtn = instance.state === "running"
+            ? `<button class="card-btn icon-only reboot" data-action="reboot" ${da} ${dis} title="重启实例" aria-label="重启实例">${REBOOT_ICON}</button>`
+            : "";
+          const delBtn = `<button class="card-btn icon-only danger-icon" data-action="delete" ${da} ${dis} title="删除实例" aria-label="删除实例">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+          </button>`;
+          return `<div class="card-actions-main">${powerBtn}${swapBtn}</div><div class="card-actions-tools">${rebootBtn}${refreshBtn}${delBtn}</div>`;
+        })()}
       </div>
     </article>`;
 }
@@ -415,16 +599,16 @@ function updateStatsAndSelectAll(kind, visibleRows) {
   const statsEl = $(kind === "lightsail" ? "lightsailStats" : "ec2Stats");
   if (statsEl) {
     statsEl.innerHTML = allOfKind.length
-      ? `<span class="stat-pill">共 ${allOfKind.length} 台</span>
+      ? `<span class="stat-pill" title="${syncText ? `上次同步 ${escapeHtml(syncText)} UTC` : ""}">共 ${allOfKind.length}</span>
          <span class="stat-pill green"><span class="s-dot"></span>运行 ${running}</span>
-         <span class="stat-pill amber"><span class="s-dot"></span>停止 ${stopped}</span>
-         ${selected ? `<span class="stat-pill">已选 ${selected}</span>` : ""}
-         ${syncText ? `<span class="stat-pill" title="数据库缓存时间">同步 ${escapeHtml(syncText)} UTC</span>` : ""}`
+         <span class="stat-pill amber"><span class="s-dot"></span>停止 ${stopped}</span>`
       : "";
   }
 
   const bulkBar = $(kind === "lightsail" ? "lightsailBulkBar" : "ec2BulkBar");
   if (bulkBar) bulkBar.classList.toggle("hidden", selected === 0);
+  const bulkCount = $(kind === "lightsail" ? "lightsailBulkCount" : "ec2BulkCount");
+  if (bulkCount) bulkCount.textContent = `已选 ${selected} 台`;
 
   const selectAllEl = $(kind === "lightsail" ? "lightsailSelectAll" : "ec2SelectAll");
   if (selectAllEl) {
@@ -475,7 +659,10 @@ async function loadAccounts() {
   } else if (!state.accounts.some((a) => a.id === state.accountId)) {
     state.accountId = state.accounts[0]?.id || "";
   }
-  if (state.accountId) localStorage.setItem("aws-panel-account", state.accountId);
+  if (state.accountId) {
+    localStorage.setItem("aws-panel-account", state.accountId);
+    state.selectedRegions = loadAccountSelectedRegions(state.accountId);
+  }
   renderAccounts();
   renderLoadAccounts();
 }
@@ -492,6 +679,7 @@ async function loadCachedInstances() {
   state.instances = data.instances || [];
   state.selectedKeys.clear();
   renderInstances();
+  scheduleTransitionPoll(true);
 }
 
 async function loadRegions(forceRefresh = false) {
@@ -557,7 +745,7 @@ async function refreshInventory(regionsOverride) {
   try {
     state.scannedRegions[kind] = regions;
     state.selectedRegions = regions;
-    localStorage.setItem("aws-panel-regions", JSON.stringify(regions));
+    saveAccountSelectedRegions(reqAccountId, regions);
     const instances = [];
     const errors = [];
     const queue = [...regions];
@@ -661,6 +849,34 @@ function confirmAction({ title, text, needName = false, danger = false, confirmT
   });
 }
 
+async function refreshSingleInstance(target) {
+  const key = instanceKey(target);
+  if (state.busyKeys.has(key)) return;
+  state.busyKeys.add(key);
+  renderInstances();
+  try {
+    const data = await api("/api/instances/refresh", {
+      method: "POST",
+      body: JSON.stringify({ accountId: state.accountId, kind: target.kind, region: target.region, id: target.id }),
+    });
+    applyRefreshedInstances(data.instances, data.removed);
+    if (data.removed?.length) {
+      showToast("该实例已不存在，已从缓存移除");
+    } else if (data.instances?.[0]) {
+      const inst = data.instances[0];
+      showToast(`${inst.name}：${stateLabel(inst.state)}${inst.publicIp ? ` · ${inst.publicIp}` : ""}`);
+    } else if (data.errors?.length) {
+      setNotice(data.errors.join("； "));
+    }
+  } catch (error) {
+    setNotice(error.message || "刷新实例失败");
+  } finally {
+    state.busyKeys.delete(key);
+    renderInstances();
+    scheduleTransitionPoll(false);
+  }
+}
+
 async function runAction(target) {
   if (bulkRunning) {
     showToast("正在执行批量操作，请等待当前任务完成");
@@ -674,6 +890,7 @@ async function runAction(target) {
     id: target.id,
   };
   const targetKey = instanceKey(payload);
+  if (state.busyKeys.has(targetKey)) return;
   const instance = state.instances.find((item) => instanceKey(item) === targetKey);
   if (!instance) {
     setNotice("找不到这台机器，请先重新加载实例。");
@@ -700,16 +917,28 @@ async function runAction(target) {
     });
     if (!confirmed.ok) return;
   }
+  state.busyKeys.add(targetKey);
+  renderInstances();
   try {
     const result = await api("/api/instances/action", { method: "POST", body: JSON.stringify(payload) });
     setNotice(result.message || "操作已提交");
-    await loadCachedInstances();
-    const audit = await api("/api/audit").catch(() => null);
-    if (audit?.logs) renderAudit(audit.logs);
+    if (payload.action === "delete") {
+      applyRefreshedInstances([], [payload]);
+    } else if (result.instance) {
+      applyRefreshedInstances([result.instance], []);
+    } else {
+      await loadCachedInstances();
+    }
+    if (state.view === "logs") {
+      const audit = await api("/api/audit").catch(() => null);
+      if (audit?.logs) renderAudit(audit.logs);
+    }
   } catch (error) {
     setNotice(error.message);
-    const audit = await api("/api/audit").catch(() => null);
-    if (audit?.logs) renderAudit(audit.logs);
+  } finally {
+    state.busyKeys.delete(targetKey);
+    renderInstances();
+    scheduleTransitionPoll(true);
   }
 }
 
@@ -808,14 +1037,28 @@ async function runBulk(action) {
     }
     return;
   }
+  const eligible = rows.filter((inst) => {
+    if (isTransitionalState(inst.state) || inst.state === "terminated") return false;
+    if (action === "start") return inst.state === "stopped";
+    if (action === "stop") return inst.state === "running";
+    if (action === "reboot") return inst.state === "running";
+    return true;
+  });
+  const skipped = rows.length - eligible.length;
+  if (!eligible.length) {
+    setNotice(`所选 ${rows.length} 台实例当前状态均不适合执行该操作（已跳过 ${skipped} 台）。`);
+    return;
+  }
+  const actionLabel = action === "start" ? "开机" : action === "stop" ? "关机" : "重启";
   bulkRunning = true;
   setBulkButtonsDisabled(true);
   try {
-    setNotice(`正在${action === "start" ? "开机" : "关机"} ${rows.length} 台机器…`);
+    setNotice(`正在${actionLabel} ${eligible.length} 台机器${skipped ? `（已跳过 ${skipped} 台）` : ""}…`);
+    let okCount = 0;
     const errors = [];
-    for (const instance of rows) {
+    for (const instance of eligible) {
       try {
-        await api("/api/instances/action", {
+        const res = await api("/api/instances/action", {
           method: "POST",
           body: JSON.stringify({
             accountId: state.accountId,
@@ -825,12 +1068,18 @@ async function runBulk(action) {
             id: instance.id,
           }),
         });
+        if (res.instance) applyRefreshedInstances([res.instance], []);
+        okCount += 1;
       } catch (error) {
         errors.push(`${instance.name}：${error.message}`);
       }
     }
-    await loadCachedInstances();
-    if (errors.length) setNotice(errors.join("； "));
+    renderInstances();
+    const parts = [`批量${actionLabel}完成：成功 ${okCount}/${eligible.length} 台`];
+    if (skipped) parts.push(`跳过 ${skipped} 台`);
+    if (errors.length) parts.push(`失败 ${errors.length} 台（${errors.join("；")}）`);
+    setNotice(parts.join("，"));
+    scheduleTransitionPoll(true);
   } finally {
     bulkRunning = false;
     setBulkButtonsDisabled(false);
@@ -903,9 +1152,11 @@ window.addEventListener("hashchange", async () => {
 $("activeAccountSelect").addEventListener("change", async () => {
   state.accountId = $("activeAccountSelect").value;
   localStorage.setItem("aws-panel-account", state.accountId);
+  state.selectedRegions = loadAccountSelectedRegions(state.accountId);
   state.regions = [];
   state.lightsailRegions = [];
   state.scannedRegions = { ec2: [], lightsail: [] };
+  stopTransitionPoll();
   renderAccounts();
   renderLoadAccounts();
   await Promise.all([
@@ -935,12 +1186,36 @@ document.querySelectorAll("[data-back]").forEach((button) => {
 });
 
 $("toggleAccountForm").addEventListener("click", () => $("accountForm").classList.toggle("hidden"));
-$("reloadAccountsBtn").addEventListener("click", () => loadAccounts().catch((error) => setNotice(error.message)));
+$("refreshQuotasBtn").addEventListener("click", async () => {
+  if (!state.accounts.length) {
+    setNotice("请先添加一个 AWS 账号。");
+    return;
+  }
+  const btn = $("refreshQuotasBtn");
+  btn.disabled = true;
+  const label = btn.querySelector("span");
+  const prevText = label ? label.textContent : "";
+  if (label) label.textContent = "查询中…";
+  try {
+    setNotice("正在查询全部账号的 vCPU 配额…");
+    const res = await api("/api/accounts/quota/refresh", { method: "POST", body: "{}" });
+    await loadAccounts();
+    setNotice(`已查询 ${res.total || 0} 个账号的 vCPU 配额：成功 ${res.okCount || 0}，失败 ${res.failCount || 0}。`);
+    showToast(`配额已更新：成功 ${res.okCount || 0}/${res.total || 0}`);
+    const audit = await api("/api/audit").catch(() => null);
+    if (audit?.logs) renderAudit(audit.logs);
+  } catch (error) {
+    setNotice(error.message || "查询配额失败");
+  } finally {
+    btn.disabled = false;
+    if (label) label.textContent = prevText || "查询配额";
+  }
+});
 $("accountSearch").addEventListener("input", renderAccounts);
 $("accountForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    await api("/api/accounts", {
+    const created = await api("/api/accounts", {
       method: "POST",
       body: JSON.stringify({
         name: $("accountName").value,
@@ -951,8 +1226,15 @@ $("accountForm").addEventListener("submit", async (event) => {
     $("accountForm").reset();
     $("accountForm").classList.add("hidden");
     await loadAccounts();
-    await loadRegions();
-    showToast("账号已保存并校验成功");
+    await loadRegions().catch(() => {});
+    if (created.vcpuQuota !== null && created.vcpuQuota !== undefined) {
+      showToast(`账号已保存 · ${regionLabel(created.vcpuRegion || "us-east-1")}配额 ${formatVcpuQuota(created.vcpuQuota)}`);
+    } else if (created.vcpuError) {
+      setNotice(`账号已保存，但初始配额查询失败：${created.vcpuError}`);
+      showToast("账号已保存（配额查询失败）");
+    } else {
+      showToast("账号已保存并校验成功");
+    }
   } catch (error) {
     setNotice(error.message);
   }
@@ -962,6 +1244,36 @@ $("accountList").addEventListener("click", async (event) => {
   const copyBtn = event.target.closest("[data-copy]");
   if (copyBtn) {
     copyText(copyBtn.dataset.copy);
+    return;
+  }
+  const quotaBtn = event.target.closest("[data-refresh-quota]");
+  if (quotaBtn) {
+    const qid = quotaBtn.dataset.refreshQuota;
+    quotaBtn.disabled = true;
+    quotaBtn.classList.add("is-loading");
+    quotaBtn.textContent = "…";
+    try {
+      const res = await api(`/api/accounts/${encodeURIComponent(qid)}/quota`, { method: "POST", body: "{}" });
+      const acc = state.accounts.find((a) => a.id === qid);
+      if (acc) {
+        if (res.ok) acc.vcpuQuota = res.vcpuQuota;
+        acc.vcpuRegion = res.vcpuRegion || "us-east-1";
+        acc.vcpuCheckedAt = res.vcpuCheckedAt || new Date().toISOString();
+        acc.vcpuError = res.ok ? null : (res.vcpuError || "查询失败");
+      }
+      renderAccounts();
+      if (res.ok) {
+        const regName = regionLabel(res.vcpuRegion || acc?.vcpuRegion || "us-east-1");
+        showToast(`${res.name || "账号"} ${regName}配额：${formatVcpuQuota(res.vcpuQuota)}`);
+      } else {
+        setNotice(`${res.name || "账号"} 配额查询失败：${res.vcpuError || "未知错误"}`);
+      }
+      const audit = await api("/api/audit").catch(() => null);
+      if (audit?.logs) renderAudit(audit.logs);
+    } catch (error) {
+      renderAccounts();
+      setNotice(error.message || "配额查询失败");
+    }
     return;
   }
   const editButton = event.target.closest("[data-edit-account]");
@@ -1013,10 +1325,13 @@ $("loadEc2Btn").addEventListener("click", () => openLoader());
 $("loadLightsailBtn").addEventListener("click", () => openLoader());
 $("loadAccountSelect").addEventListener("change", async () => {
   state.accountId = $("loadAccountSelect").value;
+  localStorage.setItem("aws-panel-account", state.accountId);
+  state.selectedRegions = loadAccountSelectedRegions(state.accountId);
   state.regions = [];
   state.lightsailRegions = [];
   state.instances = [];
   state.scannedRegions = { ec2: [], lightsail: [] };
+  stopTransitionPoll();
   updateActiveAccountPill();
   await loadRegions().catch((error) => setRegionStatus(error.message));
 });
@@ -1103,6 +1418,15 @@ for (const gridId of ["ec2Grid", "lightsailGrid"]) {
       copyText(copyBtn.dataset.copy);
       return;
     }
+    const refreshBtn = event.target.closest("button[data-refresh-instance]");
+    if (refreshBtn) {
+      refreshSingleInstance({
+        id: refreshBtn.dataset.id,
+        kind: refreshBtn.dataset.kind,
+        region: refreshBtn.dataset.region,
+      });
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (button) {
       runAction({
@@ -1156,9 +1480,10 @@ async function loadCreateOptions(kind, region) {
         .map((b) => {
           const transfer = b.transfer >= 1024 ? `${(b.transfer / 1024).toFixed(b.transfer % 1024 === 0 ? 0 : 1)}TB` : `${b.transfer}GB`;
           const netTag = b.ipv6Only ? "仅IPv6" : "IPv4+IPv6";
-          return `<option value="${escapeHtml(b.id)}">$${b.price}/月 · ${b.cpu}C/${b.ram}G · ${b.disk}G · ${transfer} · ${netTag} (${escapeHtml(b.id)})</option>`;
+          return `<option value="${escapeHtml(b.id)}" data-ipv6-only="${b.ipv6Only ? "1" : "0"}">$${b.price}/月 · ${b.cpu}C/${b.ram}G · ${b.disk}G · ${transfer} · ${netTag} (${escapeHtml(b.id)})</option>`;
         })
         .join("");
+      updateLsBundleHint();
     } else {
       $("createEc2OsSelect").innerHTML = (data.osPresets || [])
         .map((os) => `<option value="${escapeHtml(os.id)}">${escapeHtml(os.label)}</option>`)
@@ -1211,12 +1536,29 @@ $("genRootPwdBtn").addEventListener("click", () => {
   $("createRootPwdInput").value = generatePassword();
 });
 
+function updateLsBundleHint() {
+  const sel = $("createLsBundleSelect");
+  const hint = $("createLsBundleHint");
+  if (!sel || !hint) return;
+  const opt = sel.selectedOptions?.[0];
+  const isV6Only = opt?.dataset?.ipv6Only === "1";
+  hint.classList.toggle("hidden", !isV6Only);
+  hint.textContent = isV6Only ? "提示：当前所选套餐仅含 IPv6 地址，无公网 IPv4，纯 IPv4 环境无法直接 SSH 连接。" : "";
+}
+
+$("createLsBundleSelect")?.addEventListener("change", updateLsBundleHint);
+
 $("createAccountSelect").addEventListener("change", async () => {
   state.accountId = $("createAccountSelect").value;
+  localStorage.setItem("aws-panel-account", state.accountId);
+  state.selectedRegions = loadAccountSelectedRegions(state.accountId);
   state.regions = [];
   state.lightsailRegions = [];
   updateActiveAccountPill();
-  await loadRegions().catch(() => {});
+  await Promise.all([
+    loadRegions().catch(() => {}),
+    loadCachedInstances().catch(() => {}),
+  ]);
   const regions = createKind === "lightsail" ? state.lightsailRegions : state.regions;
   $("createRegionSelect").innerHTML = regions
     .map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(regionLabel(r))} (${escapeHtml(r)})</option>`)
@@ -1252,6 +1594,7 @@ $("createForm").addEventListener("submit", async (event) => {
     payload.osId = $("createEc2OsSelect").value;
     payload.instanceType = $("createEc2TypeSelect").value || "t3.micro";
     payload.diskSizeGb = Number($("createEc2DiskInput").value || 10);
+    payload.securityGroupMode = $("createEc2SgSelect")?.value || "open";
   }
   $("createConfirmBtn").disabled = true;
   $("createStatus").textContent = "正在提交创建请求…";
@@ -1263,11 +1606,115 @@ $("createForm").addEventListener("submit", async (event) => {
     $("createDialog").close();
     setNotice(result.message || "实例创建已提交");
     showToast("实例创建已提交");
+    $("createResultMeta").textContent = `${result.name || result.id} · ${result.id} · ${regionLabel(region)} (${region})`;
+    $("createResultPwd").value = rootPassword;
+    $("createResultDialog")?.showModal();
     await loadCachedInstances();
+    scheduleTransitionPoll(true);
   } catch (error) {
     $("createStatus").textContent = error.message || "创建失败";
   } finally {
     $("createConfirmBtn").disabled = false;
+  }
+});
+
+$("copyCreateResultPwdBtn")?.addEventListener("click", () => copyText($("createResultPwd").value));
+
+let addrKind = "ec2";
+
+async function loadAddresses() {
+  const region = $("addressesRegionSelect").value || "us-east-1";
+  $("addressesStatus").textContent = `正在加载 ${regionLabel(region)} (${region}) 的公网 IP…`;
+  $("addressesList").innerHTML = "";
+  try {
+    const data = await api(`/api/addresses?accountId=${encodeURIComponent(state.accountId)}&kind=${encodeURIComponent(addrKind)}&region=${encodeURIComponent(region)}`);
+    const list = data.addresses || [];
+    const orphanCount = list.filter((item) => !item.attached).length;
+    $("addressesStatus").textContent = list.length
+      ? `共 ${list.length} 个地址，其中 ${orphanCount} 个未绑定${orphanCount ? "（可能持续计费）" : ""}`
+      : "当前区域没有已分配的弹性 IP / 静态 IP。";
+    $("addressesList").innerHTML = list.map((item) => {
+      const targetText = addrKind === "lightsail"
+        ? (item.attached ? `绑定实例：${item.instanceName || "-"}` : `名称：${item.name}`)
+        : (item.attached ? `绑定：${item.instanceId || item.eniId || "-"}` : `${item.allocationId || "-"} · ${item.networkBorderGroup || region}`);
+      const badge = item.attached
+        ? `<span class="addr-badge ok">使用中</span>`
+        : `<span class="addr-badge orphan">未绑定</span>`;
+      const typeTag = addrKind === "lightsail" ? "静态 IP" : (item.isCarrier ? "Carrier IP" : "弹性 IP");
+      const releaseBtn = item.attached
+        ? ""
+        : `<button type="button" class="btn btn-danger-ghost btn-xs" data-release-addr="1" data-region="${escapeHtml(region)}" data-allocation-id="${escapeHtml(item.allocationId || "")}" data-name="${escapeHtml(item.name || "")}" data-ip="${escapeHtml(item.publicIp || "")}">释放</button>`;
+      return `
+        <div class="addr-item ${item.attached ? "" : "is-orphan"}">
+          <div class="addr-main">
+            <div class="addr-ip-row">
+              <span class="addr-ip mono">${escapeHtml(item.publicIp || "-")}</span>
+              <span class="tag">${escapeHtml(typeTag)}</span>
+              ${badge}
+            </div>
+            <div class="addr-meta mono">${escapeHtml(targetText)}</div>
+          </div>
+          ${releaseBtn}
+        </div>`;
+    }).join("") || `<div class="empty" style="min-height: 110px;">无记录</div>`;
+  } catch (error) {
+    $("addressesStatus").textContent = error.message || "加载 IP 列表失败";
+  }
+}
+
+async function openAddressesDialog(kind) {
+  if (!state.accounts.length || !state.accountId) {
+    showView("accounts");
+    setNotice("请先添加一个 AWS 账号。");
+    return;
+  }
+  addrKind = kind;
+  $("addressesDialogTitle").textContent = kind === "lightsail" ? "Lightsail 静态 IP 管理" : "EC2 弹性 IP / Carrier IP 管理";
+  if (!state.regions.length) await loadRegions().catch(() => {});
+  const regions = kind === "lightsail" ? state.lightsailRegions : state.regions;
+  const fallback = regions.length ? regions : ["us-east-1"];
+  const preferred = state.selectedRegions.find((r) => fallback.includes(r)) || fallback[0] || "us-east-1";
+  $("addressesRegionSelect").innerHTML = fallback
+    .map((r) => `<option value="${escapeHtml(r)}" ${r === preferred ? "selected" : ""}>${escapeHtml(regionLabel(r))} (${escapeHtml(r)})</option>`)
+    .join("");
+  $("addressesDialog").showModal();
+  await loadAddresses();
+}
+
+$("ec2AddressesBtn")?.addEventListener("click", () => openAddressesDialog("ec2"));
+$("lightsailAddressesBtn")?.addEventListener("click", () => openAddressesDialog("lightsail"));
+$("addressesRegionSelect")?.addEventListener("change", () => loadAddresses());
+$("reloadAddressesBtn")?.addEventListener("click", () => loadAddresses());
+$("addressesList")?.addEventListener("click", async (event) => {
+  const btn = event.target.closest("button[data-release-addr]");
+  if (!btn) return;
+  const ip = btn.dataset.ip || btn.dataset.name || btn.dataset.allocationId;
+  const confirmed = await confirmAction({
+    title: "释放公网 IP",
+    text: `确定永久释放未绑定的 IP「${ip}」？释放后不可恢复。`,
+    danger: true,
+    confirmText: "确认释放",
+  });
+  if (!confirmed.ok) return;
+  btn.disabled = true;
+  btn.textContent = "释放中…";
+  try {
+    const res = await api("/api/addresses/release", {
+      method: "POST",
+      body: JSON.stringify({
+        accountId: state.accountId,
+        kind: addrKind,
+        region: btn.dataset.region,
+        allocationId: btn.dataset.allocationId,
+        name: btn.dataset.name,
+      }),
+    });
+    showToast(res.message || "已释放");
+    await loadAddresses();
+  } catch (error) {
+    $("addressesStatus").textContent = error.message || "释放失败";
+    btn.disabled = false;
+    btn.textContent = "释放";
   }
 });
 
@@ -1278,21 +1725,83 @@ async function openEditAccount(accountId) {
   if (!account) return;
   editingAccountId = accountId;
   $("editAccountName").value = account.name;
-  $("editAccountAk").value = "正在读取…";
-  $("editAccountCk").value = "正在读取…";
+  $("editAccountAk").value = account.accessKeyId || "";
+  $("editAccountCk").value = "";
+  $("revealCredsBtn").disabled = false;
+  $("revealCredsBtn").textContent = "显示密钥";
+  $("editQuotaAuto").checked = account.vcpuAuto !== false;
+  $("editQuotaInterval").value = String(account.vcpuIntervalHours || 6);
+  $("editQuotaRegion").innerHTML = renderQuotaRegionOptions(account.vcpuRegion || "us-east-1");
+  syncEditQuotaInputsState();
+  renderEditQuotaMeta(account);
   $("editAccountStatus").textContent = "";
   $("editAccountDialog").showModal();
   try {
-    const data = await api(`/api/accounts/${encodeURIComponent(accountId)}/credentials`);
+    const data = await api(`/api/accounts/${encodeURIComponent(accountId)}`);
     $("editAccountName").value = data.name || account.name;
-    $("editAccountAk").value = data.accessKeyId || "";
-    $("editAccountCk").value = data.secretAccessKey || "";
+    $("editAccountAk").value = data.accessKeyIdMasked || account.accessKeyId || "";
+    $("editQuotaAuto").checked = data.vcpuAuto !== false;
+    $("editQuotaInterval").value = String(data.vcpuIntervalHours || 6);
+    $("editQuotaRegion").innerHTML = renderQuotaRegionOptions(data.vcpuRegion || "us-east-1");
+    syncEditQuotaInputsState();
+    renderEditQuotaMeta(data);
   } catch (error) {
-    $("editAccountAk").value = "";
-    $("editAccountCk").value = "";
-    $("editAccountStatus").textContent = error.message || "读取密钥失败";
+    $("editAccountStatus").textContent = error.message || "读取账号信息失败";
   }
 }
+
+$("revealCredsBtn").addEventListener("click", async () => {
+  if (!editingAccountId) return;
+  const btn = $("revealCredsBtn");
+  btn.disabled = true;
+  btn.textContent = "读取中…";
+  try {
+    const data = await api(`/api/accounts/${encodeURIComponent(editingAccountId)}/credentials`);
+    $("editAccountAk").value = data.accessKeyId || "";
+    $("editAccountCk").value = data.secretAccessKey || "";
+    btn.textContent = "已显示";
+  } catch (error) {
+    $("editAccountStatus").textContent = error.message || "读取密钥失败";
+    btn.disabled = false;
+    btn.textContent = "显示密钥";
+  }
+});
+
+$("editQuotaAuto").addEventListener("change", syncEditQuotaInputsState);
+
+$("editQuotaCheckBtn").addEventListener("click", async () => {
+  if (!editingAccountId) return;
+  const btn = $("editQuotaCheckBtn");
+  const region = $("editQuotaRegion").value || "us-east-1";
+  btn.disabled = true;
+  btn.textContent = "查询中…";
+  $("editAccountStatus").textContent = `正在查询 ${regionLabel(region)} (${region}) 配额…`;
+  try {
+    const res = await api(`/api/accounts/${encodeURIComponent(editingAccountId)}/quota`, {
+      method: "POST",
+      body: JSON.stringify({ region }),
+    });
+    const acc = state.accounts.find((a) => a.id === editingAccountId);
+    if (acc) {
+      if (res.ok) acc.vcpuQuota = res.vcpuQuota;
+      acc.vcpuRegion = res.vcpuRegion || region;
+      acc.vcpuCheckedAt = res.vcpuCheckedAt || new Date().toISOString();
+      acc.vcpuError = res.ok ? null : (res.vcpuError || "查询失败");
+      renderEditQuotaMeta(acc);
+    } else {
+      renderEditQuotaMeta(res);
+    }
+    renderAccounts();
+    $("editAccountStatus").textContent = res.ok
+      ? `查询成功：${regionLabel(region)} ${formatVcpuQuota(res.vcpuQuota)}`
+      : `查询失败：${res.vcpuError || "未知错误"}`;
+  } catch (error) {
+    $("editAccountStatus").textContent = error.message || "查询失败";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "立即查询";
+  }
+});
 
 $("copyEditAkBtn").addEventListener("click", () => copyText($("editAccountAk").value));
 $("copyEditCkBtn").addEventListener("click", () => copyText($("editAccountCk").value));
@@ -1305,17 +1814,27 @@ $("editAccountForm").addEventListener("submit", async (event) => {
     $("editAccountStatus").textContent = "请填写备注名";
     return;
   }
+  const vcpuAuto = $("editQuotaAuto").checked;
+  const vcpuIntervalHours = Number($("editQuotaInterval").value || 6);
+  const vcpuRegion = $("editQuotaRegion").value || "us-east-1";
   $("editAccountSaveBtn").disabled = true;
   $("editAccountStatus").textContent = "正在保存…";
   try {
-    await api(`/api/accounts/${encodeURIComponent(editingAccountId)}`, {
+    const saved = await api(`/api/accounts/${encodeURIComponent(editingAccountId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, vcpuAuto, vcpuIntervalHours, vcpuRegion }),
     });
+    if (saved.regionChanged) {
+      $("editAccountStatus").textContent = `区域已切换为 ${regionLabel(vcpuRegion)}，正在同步配额…`;
+      await api(`/api/accounts/${encodeURIComponent(editingAccountId)}/quota`, {
+        method: "POST",
+        body: JSON.stringify({ region: vcpuRegion }),
+      }).catch(() => {});
+    }
     $("editAccountDialog").close();
     await loadAccounts();
     updateActiveAccountPill();
-    showToast("账号备注已更新");
+    showToast(vcpuAuto ? `已保存（每 ${vcpuIntervalHours}h · ${regionLabel(vcpuRegion)}）` : "已保存（已暂停定时查询）");
   } catch (error) {
     $("editAccountStatus").textContent = error.message || "保存失败";
   } finally {

@@ -10,16 +10,18 @@
 
 ## 核心特性
 
-- **多账号统一调度**：支持同时托管多组 AWS IAM 密钥，使用 `AES-GCM` 加密存储于 Cloudflare D1，支持在控制台内修改备注及只读查看/复制 AK 与 CK。
-- **全实例类型支持**：覆盖标准 **EC2**、**Wavelength EC2** 与 **Lightsail**，支持开机、关机、更换公网 IP、批量启停与安全销毁（需输入名称/ID 二次确认）。
+- **多账号统一调度**：支持同时托管多组 AWS IAM 密钥，使用 `AES-GCM` 加密存储于 Cloudflare D1；编辑弹窗默认隐藏密钥（按需点击「显示密钥」并记录审计日志），各账号独立记住常用区域。
+- **vCPU 配额监控与每账号定时查询**：基于 AWS Service Quotas 查询 EC2 On-Demand Standard vCPU 配额（默认 `us-east-1` 弗吉尼亚），账号卡片右上角分级着色显示（如 `32v`、`16v`、`8v`、`0v`），支持点击单个刷新、批量查询，以及在编辑账号弹窗内按账号配置自动开关、间隔（`1h / 6h / 12h / 24h`）与区域（由 Worker 每小时整点 Cron 自动调度）。
+- **全实例类型支持与开关机闭环**：覆盖标准 **EC2**、**Wavelength EC2** 与 **Lightsail**，支持开机、关机、重启、单台刷新、更换公网 IP、批量操作（智能跳过不符合状态的实例）与安全销毁（需输入名称/ID 二次确认）；过渡态实例自动每 4 秒轮询真实状态与最新公网 IP 并回写 D1。
+- **IP 管理（防孤儿地址计费）**：内置 EC2 弹性 IP / Carrier IP 与 Lightsail 静态 IP 管理弹窗，高亮未绑定地址并支持一键释放；临时 EIP / 静态 IP 若释放异常会明确提醒。
 - **一键创建实例 + 自定义 root 密码**：
-  - **EC2**：内置 Debian 12/11、Ubuntu 24.04/22.04、Amazon Linux 2023 官方最新 AMI 自动匹配，完整支持 **T2 / T3 / T3a** 全系列规格，自动创建/复用全放行安全组 `aws-panel-open`。
-  - **Lightsail**：实时拉取目标区域可用区、Linux 套餐（标注月流量与 IPv4+IPv6 / 仅 IPv6）及系统镜像。
-  - **自动配置 SSH**：通过 `UserData` 自动设置自定义 `root` 密码并开启 `PermitRootLogin` 与 `PasswordAuthentication`，开机即可直接 `root` 登录（方便重装/DD 系统）。
+  - **EC2**：内置 Debian 12/11、Ubuntu 24.04/22.04、Amazon Linux 2023 官方最新 AMI 自动匹配，支持 **T2 / T3 / T3a / C5 / C6i / M5 / M6i / R5** 及 **ARM64 T4g** 规格；可选安全组策略（`aws-panel-open` 全放行 / `aws-panel-ssh` 仅放行 SSH 22 与 ICMP）。
+  - **Lightsail**：实时拉取目标区域可用区、Linux 套餐（标注月流量与 IPv4+IPv6 / 仅 IPv6 提示）及系统镜像。
+  - **自动配置 SSH**：通过 `UserData` 自动设置自定义 `root` 密码并开启 `PermitRootLogin` 与 `PasswordAuthentication`，创建完成后弹窗展示并支持一键复制 root 密码。
 - **D1 持久化缓存（零 API 消耗）**：
   - 首次扫描后将实例列表与可用区域写入 D1 数据库；日常切换账号、刷新页面或执行单机操作均直接读取/局部更新 D1，避免频繁消耗 AWS API 配额。
-  - 删除账号时自动级联清理该账号在 D1 中的所有实例缓存、区域缓存与审计日志。
-- **Minimal Mist Blue 轻毛玻璃界面**：支持浅色 / 深色双主题切换，配备完整操作审计日志（支持一键清空）。
+  - 删除账号时自动级联清理该账号在 D1 中的所有实例缓存、区域缓存与审计日志；Cron 自动保留最近 1000 条审计日志。
+- **Minimal Mist Blue 轻毛玻璃界面**：居中分段式导航、三列等高卡片网格、浅色 / 深色双主题切换与完整操作审计日志。
 
 ---
 
@@ -38,7 +40,7 @@
    - `ADMIN_PASSWORD`：面板登录密码
    - `SESSION_SECRET`：用于签名登录 Cookie 的随机长字符串
    - `ENCRYPTION_KEY`：**64 位十六进制**加密密钥（可用 `python3 -c "import secrets; print(secrets.token_hex(32))"` 生成）
-4. 在 D1 控制台或本地执行远程迁移 `migrations/0001_init.sql` 与 `migrations/0002_instances.sql`。
+4. 在 D1 控制台或本地执行远程迁移 `migrations/0001_init.sql`、`migrations/0002_instances.sql`、`migrations/0003_vcpu_quota.sql` 与 `migrations/0004_vcpu_schedule.sql`。
 
 ### 方式二：CLI 一键初始化并部署
 

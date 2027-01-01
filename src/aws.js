@@ -238,6 +238,52 @@ export async function listWavelengthZones(credentials, region) {
   }));
 }
 
+function parseEc2InstanceNode(instance, region, wavelength) {
+  const zone = text(child(instance, "placement"), "availabilityZone");
+  const address = instanceAddress(instance);
+  const wavelengthZone = wavelength?.get(zone) || (zone.includes("wlz") ? { zoneName: zone, networkBorderGroup: zone } : null);
+  const kind = wavelengthZone ? "wavelength" : "ec2";
+  let ipType = "none";
+  if (address.carrierIp) ipType = "carrier";
+  else if (address.allocationId) ipType = "elastic";
+  else if (address.publicIp) ipType = "public";
+  return {
+    kind,
+    id: text(instance, "instanceId"),
+    name: tagName(instance) || text(instance, "instanceId"),
+    region,
+    zone,
+    state: text(child(instance, "instanceState"), "name"),
+    instanceType: text(instance, "instanceType"),
+    privateIp: address.privateIp,
+    publicIp: address.carrierIp || address.publicIp || "",
+    ipType,
+    allocationId: address.allocationId,
+    associationId: address.associationId,
+    eniId: address.eniId,
+    networkBorderGroup: wavelengthZone?.networkBorderGroup || region,
+  };
+}
+
+function parseLightsailInstanceObj(instance, region) {
+  return {
+    kind: "lightsail",
+    id: instance.name,
+    name: instance.name,
+    region,
+    zone: instance.location?.availabilityZone || "",
+    state: instance.state?.name || "",
+    instanceType: instance.bundleId || instance.blueprintId || "",
+    privateIp: instance.privateIpAddress || "",
+    publicIp: instance.publicIpAddress || "",
+    ipType: instance.isStaticIp ? "static" : instance.publicIpAddress ? "public" : "none",
+    allocationId: "",
+    associationId: "",
+    eniId: "",
+    networkBorderGroup: region,
+  };
+}
+
 export async function listEc2Instances(credentials, region) {
   const wavelengthZones = await listWavelengthZones(credentials, region).catch(() => []);
   const wavelength = new Map(wavelengthZones.map((zone) => [zone.zoneName, zone]));
@@ -247,35 +293,48 @@ export async function listEc2Instances(credentials, region) {
     const xml = await ec2(credentials, region, "DescribeInstances", nextToken ? { NextToken: nextToken } : {});
     for (const reservation of items(xml, "reservationSet")) {
       for (const instance of items(reservation, "instancesSet")) {
-        const zone = text(child(instance, "placement"), "availabilityZone");
-        const address = instanceAddress(instance);
-        const wavelengthZone = wavelength.get(zone) || (zone.includes("wlz") ? { zoneName: zone, networkBorderGroup: zone } : null);
-        const kind = wavelengthZone ? "wavelength" : "ec2";
-        let ipType = "none";
-        if (address.carrierIp) ipType = "carrier";
-        else if (address.allocationId) ipType = "elastic";
-        else if (address.publicIp) ipType = "public";
-        instances.push({
-          kind,
-          id: text(instance, "instanceId"),
-          name: tagName(instance) || text(instance, "instanceId"),
-          region,
-          zone,
-          state: text(child(instance, "instanceState"), "name"),
-          instanceType: text(instance, "instanceType"),
-          privateIp: address.privateIp,
-          publicIp: address.carrierIp || address.publicIp || "",
-          ipType,
-          allocationId: address.allocationId,
-          associationId: address.associationId,
-          eniId: address.eniId,
-          networkBorderGroup: wavelengthZone?.networkBorderGroup || region,
-        });
+        instances.push(parseEc2InstanceNode(instance, region, wavelength));
       }
     }
     nextToken = text(xml, "nextToken");
   } while (nextToken);
   return instances;
+}
+
+export async function fetchEc2InstancesByIds(credentials, region, ids) {
+  const cleanIds = [...new Set((ids || []).filter(Boolean))];
+  if (!cleanIds.length) return [];
+  const params = {};
+  cleanIds.forEach((id, idx) => {
+    params[`InstanceId.${idx + 1}`] = id;
+  });
+  const xml = await ec2(credentials, region, "DescribeInstances", params);
+  const found = [];
+  for (const reservation of items(xml, "reservationSet")) {
+    for (const instance of items(reservation, "instancesSet")) {
+      found.push(parseEc2InstanceNode(instance, region, null));
+    }
+  }
+  return found;
+}
+
+export async function fetchSingleInstance(credentials, kind, region, id) {
+  if (kind === "lightsail") {
+    try {
+      const data = await lightsail(credentials, region, "GetInstance", { instanceName: id });
+      return data?.instance ? parseLightsailInstanceObj(data.instance, region) : null;
+    } catch (error) {
+      if (/NotFoundException/i.test(String(error.code || error.message || ""))) return null;
+      throw error;
+    }
+  }
+  try {
+    const found = await fetchEc2InstancesByIds(credentials, region, [id]);
+    return found[0] || null;
+  } catch (error) {
+    if (/InvalidInstanceID\.NotFound/i.test(String(error.code || error.message || ""))) return null;
+    throw error;
+  }
 }
 
 export async function listLightsailInstances(credentials, region) {
@@ -285,22 +344,7 @@ export async function listLightsailInstances(credentials, region) {
     do {
       const data = await lightsail(credentials, region, "GetInstances", pageToken ? { pageToken } : {});
       for (const instance of data.instances || []) {
-        instances.push({
-          kind: "lightsail",
-          id: instance.name,
-          name: instance.name,
-          region,
-          zone: instance.location?.availabilityZone || "",
-          state: instance.state?.name || "",
-          instanceType: instance.bundleId || instance.blueprintId || "",
-          privateIp: instance.privateIpAddress || "",
-          publicIp: instance.publicIpAddress || "",
-          ipType: instance.isStaticIp ? "static" : instance.publicIpAddress ? "public" : "none",
-          allocationId: "",
-          associationId: "",
-          eniId: "",
-          networkBorderGroup: region,
-        });
+        instances.push(parseLightsailInstanceObj(instance, region));
       }
       pageToken = data.nextPageToken || "";
     } while (pageToken);
@@ -362,14 +406,93 @@ export async function stopInstance(credentials, target) {
   return { message: "EC2 已提交关机" };
 }
 
+export async function rebootInstance(credentials, target) {
+  if (target.kind === "lightsail") {
+    const data = await lightsail(credentials, target.region, "RebootInstance", { instanceName: target.id });
+    await waitForLightsailOperation(credentials, target.region, data.operations);
+    return { message: "Lightsail 已提交重启" };
+  }
+  await ec2(credentials, target.region, "RebootInstances", { "InstanceId.1": target.id });
+  return { message: "EC2 已提交重启" };
+}
+
 export async function deleteInstance(credentials, target) {
   if (target.kind === "lightsail") {
     const data = await lightsail(credentials, target.region, "DeleteInstance", { instanceName: target.id });
     await waitForLightsailOperation(credentials, target.region, data.operations);
-    return { message: "Lightsail 实例已删除。若绑定了静态 IP，它会留在账户里，需要的话请另行释放。" };
+    return {
+      message:
+        target.ipType === "static"
+          ? `Lightsail 实例已删除。注意：静态 IP（${target.publicIp || "-"}）不会自动释放，请在「IP 管理」中释放以免产生费用。`
+          : "Lightsail 实例已删除。",
+    };
   }
   await ec2(credentials, target.region, "TerminateInstances", { "InstanceId.1": target.id });
-  return { message: "EC2 已提交终止。弹性 IP 或 Carrier IP 不会自动释放。" };
+  const hasFixedIp = target.ipType === "elastic" || target.ipType === "carrier" || Boolean(target.allocationId);
+  return {
+    message: hasFixedIp
+      ? `EC2 已提交终止。注意：${target.ipType === "carrier" ? "Carrier IP" : "弹性 IP"}（${target.publicIp || target.allocationId}）不会自动释放，请在「IP 管理」中释放以免持续计费。`
+      : "EC2 已提交终止。",
+  };
+}
+
+export async function listAccountAddresses(credentials, region, kind) {
+  if (kind === "lightsail") {
+    const data = await lightsail(credentials, region, "GetStaticIps", {});
+    return (data.staticIps || []).map((ip) => ({
+      kind: "lightsail",
+      region,
+      name: ip.name || "",
+      publicIp: ip.ipAddress || "",
+      instanceName: ip.attachedTo || "",
+      attached: Boolean(ip.isAttached || ip.attachedTo),
+    }));
+  }
+  const xml = await ec2(credentials, region, "DescribeAddresses");
+  return items(xml, "addressesSet").map((item) => {
+    const carrierIp = text(item, "carrierIp");
+    const publicIp = text(item, "publicIp");
+    const instanceId = text(item, "instanceId");
+    const eniId = text(item, "networkInterfaceId");
+    const associationId = text(item, "associationId");
+    return {
+      kind: "ec2",
+      region,
+      allocationId: text(item, "allocationId"),
+      associationId,
+      publicIp: carrierIp || publicIp,
+      isCarrier: Boolean(carrierIp),
+      instanceId,
+      eniId,
+      networkBorderGroup: text(item, "networkBorderGroup") || region,
+      domain: text(item, "domain") || "vpc",
+      attached: Boolean(associationId || instanceId || eniId),
+    };
+  });
+}
+
+export async function releaseAccountAddress(credentials, payload) {
+  if (payload.kind === "lightsail") {
+    const name = String(payload.name || "").trim();
+    if (!name) throw new Error("缺少静态 IP 名称");
+    const list = await listAccountAddresses(credentials, payload.region, "lightsail");
+    const found = list.find((item) => item.name === name);
+    if (!found) throw new Error("找不到该静态 IP");
+    if (found.attached) throw new Error(`该静态 IP 仍绑定在实例 ${found.instanceName || "-"}，请先解绑或删除实例`);
+    const released = await lightsail(credentials, payload.region, "ReleaseStaticIp", { staticIpName: name });
+    await waitForLightsailOperation(credentials, payload.region, released.operations);
+    return { message: `已释放 Lightsail 静态 IP：${found.publicIp || name}` };
+  }
+  const allocationId = String(payload.allocationId || "").trim();
+  if (!allocationId) throw new Error("缺少 AllocationId");
+  const list = await listAccountAddresses(credentials, payload.region, "ec2");
+  const found = list.find((item) => item.allocationId === allocationId);
+  if (!found) throw new Error("找不到该弹性 IP / Carrier IP");
+  if (found.attached) throw new Error(`该 IP 仍绑定在实例 ${found.instanceId || found.eniId || "-"}，请先解绑或终止实例`);
+  const params = { AllocationId: allocationId };
+  if (found.networkBorderGroup) params.NetworkBorderGroup = found.networkBorderGroup;
+  await ec2(credentials, payload.region, "ReleaseAddress", params);
+  return { message: `已释放 ${found.isCarrier ? "Carrier IP" : "弹性 IP"}：${found.publicIp || allocationId}` };
 }
 
 async function findAddress(credentials, region, predicate) {
@@ -495,6 +618,7 @@ async function recyclePublicIpByEphemeralEip(credentials, instance) {
   const allocationId = text(allocated, "allocationId");
   if (!allocationId) throw new Error("申请临时弹性 IP 失败");
   let associationId = "";
+  let releaseWarning = "";
   try {
     const associated = await ec2(credentials, instance.region, "AssociateAddress", {
       AllocationId: allocationId,
@@ -504,20 +628,26 @@ async function recyclePublicIpByEphemeralEip(credentials, instance) {
     associationId = text(associated, "associationId");
   } finally {
     if (associationId) {
-      await ec2(credentials, instance.region, "DisassociateAddress", { AssociationId: associationId }).catch(() => {});
+      await ec2(credentials, instance.region, "DisassociateAddress", { AssociationId: associationId }).catch((err) => {
+        releaseWarning += `（解绑临时 EIP ${allocationId} 失败：${err.message}）`;
+      });
     }
-    await ec2(credentials, instance.region, "ReleaseAddress", { AllocationId: allocationId }).catch(() => {});
+    await ec2(credentials, instance.region, "ReleaseAddress", { AllocationId: allocationId }).catch((err) => {
+      releaseWarning += `（释放临时 EIP ${allocationId} 失败，请在「IP 管理」手动释放：${err.message}）`;
+    });
   }
-  const refreshed = (await listEc2Instances(credentials, instance.region)).find((item) => item.id === instance.id);
+  const refreshed = await fetchSingleInstance(credentials, instance.kind, instance.region, instance.id).catch(() => null);
   const newIp = refreshed?.publicIp || "";
   return {
     oldIp,
     newIp,
     method: "ec2-ephemeral-eip",
     pending: !newIp,
-    message: newIp
-      ? `已免关机更换 EC2 动态公网 IP：${oldIp || "无"} → ${newIp}`
-      : "已通过临时 EIP 轮换释放旧地址，新动态 IP 若尚未显示请稍后刷新。",
+    warning: releaseWarning || undefined,
+    message:
+      (newIp
+        ? `已免关机更换 EC2 动态公网 IP：${oldIp || "无"} → ${newIp}`
+        : "已通过临时 EIP 轮换释放旧地址，新动态 IP 若尚未显示请稍后刷新。") + releaseWarning,
   };
 }
 
@@ -592,6 +722,7 @@ async function recycleLightsailPublicIp(credentials, instance) {
   const oldIp = instance.publicIp;
   const tmpName = `panel-tmp-${Date.now()}`;
   const allocated = await lightsail(credentials, instance.region, "AllocateStaticIp", { staticIpName: tmpName });
+  let releaseWarning = "";
   try {
     await waitForLightsailOperation(credentials, instance.region, allocated.operations);
     const attached = await lightsail(credentials, instance.region, "AttachStaticIp", {
@@ -602,9 +733,13 @@ async function recycleLightsailPublicIp(credentials, instance) {
     const detached = await lightsail(credentials, instance.region, "DetachStaticIp", { staticIpName: tmpName });
     await waitForLightsailOperation(credentials, instance.region, detached.operations);
   } finally {
-    const released = await lightsail(credentials, instance.region, "ReleaseStaticIp", { staticIpName: tmpName }).catch(() => null);
-    if (released?.operations) {
-      await waitForLightsailOperation(credentials, instance.region, released.operations).catch(() => {});
+    try {
+      const released = await lightsail(credentials, instance.region, "ReleaseStaticIp", { staticIpName: tmpName });
+      if (released?.operations) {
+        await waitForLightsailOperation(credentials, instance.region, released.operations).catch(() => {});
+      }
+    } catch (err) {
+      releaseWarning = `（释放临时静态 IP ${tmpName} 失败，请在「IP 管理」手动释放：${err.message}）`;
     }
   }
   const refreshed = await lightsail(credentials, instance.region, "GetInstance", { instanceName: instance.id });
@@ -613,7 +748,8 @@ async function recycleLightsailPublicIp(credentials, instance) {
     oldIp,
     newIp,
     method: "lightsail-ephemeral-static",
-    message: `已免关机更换 Lightsail 动态公网 IP：${oldIp || "无"} → ${newIp || "待刷新"}`,
+    warning: releaseWarning || undefined,
+    message: `已免关机更换 Lightsail 动态公网 IP：${oldIp || "无"} → ${newIp || "待刷新"}` + releaseWarning,
   };
 }
 
@@ -731,6 +867,19 @@ const EC2_INSTANCE_TYPES = [
   { id: "t3a.large", label: "t3a.large · 2 vCPU / 8 GiB" },
   { id: "t3a.xlarge", label: "t3a.xlarge · 4 vCPU / 16 GiB" },
   { id: "t3a.2xlarge", label: "t3a.2xlarge · 8 vCPU / 32 GiB" },
+  { id: "c5.large", label: "c5.large · 2 vCPU / 4 GiB", arch: "x86_64" },
+  { id: "c5.xlarge", label: "c5.xlarge · 4 vCPU / 8 GiB", arch: "x86_64" },
+  { id: "c5.2xlarge", label: "c5.2xlarge · 8 vCPU / 16 GiB", arch: "x86_64" },
+  { id: "c6i.large", label: "c6i.large · 2 vCPU / 4 GiB", arch: "x86_64" },
+  { id: "c6i.xlarge", label: "c6i.xlarge · 4 vCPU / 8 GiB", arch: "x86_64" },
+  { id: "m5.large", label: "m5.large · 2 vCPU / 8 GiB", arch: "x86_64" },
+  { id: "m5.xlarge", label: "m5.xlarge · 4 vCPU / 16 GiB", arch: "x86_64" },
+  { id: "m6i.large", label: "m6i.large · 2 vCPU / 8 GiB", arch: "x86_64" },
+  { id: "r5.large", label: "r5.large · 2 vCPU / 16 GiB", arch: "x86_64" },
+  { id: "t4g.nano", label: "t4g.nano · 2 vCPU / 0.5 GiB (ARM)", arch: "arm64" },
+  { id: "t4g.micro", label: "t4g.micro · 2 vCPU / 1 GiB (ARM)", arch: "arm64" },
+  { id: "t4g.small", label: "t4g.small · 2 vCPU / 2 GiB (ARM)", arch: "arm64" },
+  { id: "t4g.medium", label: "t4g.medium · 2 vCPU / 4 GiB (ARM)", arch: "arm64" },
 ];
 
 function toBase64Utf8(str) {
@@ -811,9 +960,13 @@ export async function getCreateOptions(credentials, kind, region) {
   };
 }
 
-async function resolveLatestAmi(credentials, region, osId) {
+async function resolveLatestAmi(credentials, region, osId, arch = "x86_64") {
   const preset = EC2_OS_PRESETS.find((item) => item.id === osId);
   if (!preset) throw new Error("不支持的系统镜像预设");
+  const isArm = arch === "arm64";
+  const pattern = isArm
+    ? preset.pattern.replace("amd64", "arm64").replace("x86_64", "arm64")
+    : preset.pattern;
   const images = [];
   let nextToken = "";
   let pages = 0;
@@ -821,9 +974,9 @@ async function resolveLatestAmi(credentials, region, osId) {
     const params = {
       "Owner.1": preset.owner,
       "Filter.1.Name": "name",
-      "Filter.1.Value.1": preset.pattern,
+      "Filter.1.Value.1": pattern,
       "Filter.2.Name": "architecture",
-      "Filter.2.Value.1": "x86_64",
+      "Filter.2.Value.1": isArm ? "arm64" : "x86_64",
       "Filter.3.Name": "state",
       "Filter.3.Value.1": "available",
       "Filter.4.Name": "virtualization-type",
@@ -847,12 +1000,13 @@ async function resolveLatestAmi(credentials, region, osId) {
     pages += 1;
   } while (nextToken && pages < 5);
   images.sort((a, b) => b.creationDate.localeCompare(a.creationDate));
-  if (!images.length) throw new Error(`在 ${region} 未找到 ${preset.label} 镜像`);
+  if (!images.length) throw new Error(`在 ${region} 未找到 ${preset.label}${isArm ? " (ARM64)" : ""} 镜像`);
   return images[0];
 }
 
-async function ensureOpenSecurityGroup(credentials, region) {
-  const sgName = "aws-panel-open";
+async function ensureSecurityGroup(credentials, region, mode = "open") {
+  const isSshOnly = mode === "ssh";
+  const sgName = isSshOnly ? "aws-panel-ssh" : "aws-panel-open";
   const existingXml = await ec2(credentials, region, "DescribeSecurityGroups", {
     "Filter.1.Name": "group-name",
     "Filter.1.Value.1": sgName,
@@ -860,7 +1014,7 @@ async function ensureOpenSecurityGroup(credentials, region) {
   if (existingXml) {
     const existing = items(existingXml, "securityGroupInfo")[0];
     const groupId = text(existing, "groupId");
-    if (groupId) return groupId;
+    if (groupId) return { groupId, sgName };
   }
 
   const vpcXml = await ec2(credentials, region, "DescribeVpcs", {
@@ -870,25 +1024,42 @@ async function ensureOpenSecurityGroup(credentials, region) {
   const vpcId = text(items(vpcXml, "vpcSet")[0], "vpcId");
   const createParams = {
     GroupName: sgName,
-    GroupDescription: "Created by AWS Panel (open all traffic)",
+    GroupDescription: isSshOnly ? "Created by AWS Panel (SSH + ICMP only)" : "Created by AWS Panel (open all traffic)",
   };
   if (vpcId) createParams.VpcId = vpcId;
   const createdXml = await ec2(credentials, region, "CreateSecurityGroup", createParams);
   const groupId = text(createdXml, "groupId");
   if (groupId) {
-    await ec2(credentials, region, "AuthorizeSecurityGroupIngress", {
-      GroupId: groupId,
-      "IpPermissions.1.IpProtocol": "-1",
-      "IpPermissions.1.IpRanges.1.CidrIp": "0.0.0.0/0",
-    }).catch(() => {});
+    const ingressParams = isSshOnly
+      ? {
+          GroupId: groupId,
+          "IpPermissions.1.IpProtocol": "tcp",
+          "IpPermissions.1.FromPort": "22",
+          "IpPermissions.1.ToPort": "22",
+          "IpPermissions.1.IpRanges.1.CidrIp": "0.0.0.0/0",
+          "IpPermissions.2.IpProtocol": "icmp",
+          "IpPermissions.2.FromPort": "-1",
+          "IpPermissions.2.ToPort": "-1",
+          "IpPermissions.2.IpRanges.1.CidrIp": "0.0.0.0/0",
+        }
+      : {
+          GroupId: groupId,
+          "IpPermissions.1.IpProtocol": "-1",
+          "IpPermissions.1.IpRanges.1.CidrIp": "0.0.0.0/0",
+        };
+    await ec2(credentials, region, "AuthorizeSecurityGroupIngress", ingressParams).catch(() => {});
   }
-  return groupId;
+  return { groupId, sgName };
 }
 
 export async function createEc2Instance(credentials, options) {
-  const { region, zone, name, osId, instanceType, diskSizeGb, rootPassword } = options;
-  const ami = await resolveLatestAmi(credentials, region, osId);
-  const sgId = await ensureOpenSecurityGroup(credentials, region).catch(() => "");
+  const { region, zone, name, osId, instanceType, diskSizeGb, rootPassword, securityGroupMode } = options;
+  const typeMeta = EC2_INSTANCE_TYPES.find((item) => item.id === instanceType);
+  const arch = typeMeta?.arch || (String(instanceType || "").startsWith("t4g.") ? "arm64" : "x86_64");
+  const ami = await resolveLatestAmi(credentials, region, osId, arch);
+  const sgMode = securityGroupMode === "ssh" ? "ssh" : "open";
+  const sg = await ensureSecurityGroup(credentials, region, sgMode).catch(() => ({ groupId: "", sgName: "" }));
+  const sgId = sg.groupId;
   const params = {
     ImageId: ami.imageId,
     InstanceType: instanceType || "t3.micro",
@@ -913,7 +1084,11 @@ export async function createEc2Instance(credentials, options) {
   const xml = await ec2(credentials, region, "RunInstances", params);
   const instance = items(xml, "instancesSet")[0];
   const instanceId = text(instance, "instanceId");
-  const sgWarn = sgId ? " 注意：安全组 aws-panel-open 默认放行全部端口，建议初始化完成后按需收紧。" : "";
+  const sgWarn = sgId
+    ? sgMode === "ssh"
+      ? " 已绑定安全组 aws-panel-ssh（仅放行 SSH 22 与 ICMP）。"
+      : " 注意：安全组 aws-panel-open 默认放行全部端口，建议初始化完成后按需收紧。"
+    : "";
   return {
     id: instanceId,
     name: name || instanceId,
@@ -940,5 +1115,62 @@ export async function createLightsailInstance(credentials, options) {
     name: instanceName,
     region,
     message: `已提交创建 Lightsail 实例 ${instanceName}，约 1 分钟后可用 root 密码登录。`,
+  };
+}
+
+export async function serviceQuotas(credentials, region, operation, payload = {}) {
+  const body = JSON.stringify(payload);
+  const result = await signedFetch({
+    credentials,
+    region,
+    service: "servicequotas",
+    host: `servicequotas.${region}.amazonaws.com`,
+    method: "POST",
+    path: "/",
+    query: "",
+    headers: {
+      "content-type": "application/x-amz-json-1.1",
+      "x-amz-target": `ServiceQuotasV20190624.${operation}`,
+    },
+    body,
+  });
+  let data = {};
+  try {
+    data = result.raw ? JSON.parse(result.raw) : {};
+  } catch {
+    data = { message: result.raw };
+  }
+  if (!result.ok) {
+    const missing = missingEndpointError(result.raw, result.status);
+    if (missing) throw missing;
+    const message = data.message || data.Message || `ServiceQuotas ${operation} 失败 (${result.status})`;
+    const error = new Error(data.__type ? `${data.__type}: ${message}` : message);
+    error.code = data.__type || "";
+    throw error;
+  }
+  return data;
+}
+
+export async function getEc2VcpuQuota(credentials, region = "us-east-1") {
+  const payload = { ServiceCode: "ec2", QuotaCode: "L-1216C47A" };
+  let data;
+  try {
+    data = await serviceQuotas(credentials, region, "GetServiceQuota", payload);
+  } catch (err) {
+    if (/NoSuchResourceException/i.test(String(err.code || err.message || ""))) {
+      data = await serviceQuotas(credentials, region, "GetAWSDefaultServiceQuota", payload);
+    } else {
+      throw err;
+    }
+  }
+  const value = Number(data?.Quota?.Value);
+  if (!Number.isFinite(value)) {
+    throw new Error("未返回有效的 vCPU 配额值");
+  }
+  return {
+    value: Number.isInteger(value) ? value : Number(value.toFixed(1)),
+    region,
+    quotaCode: data?.Quota?.QuotaCode || "L-1216C47A",
+    quotaName: data?.Quota?.QuotaName || "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
   };
 }
